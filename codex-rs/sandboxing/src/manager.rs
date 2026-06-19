@@ -363,7 +363,6 @@ impl SandboxManager {
                 #[cfg(target_os = "linux")]
                 ensure_linux_bubblewrap_is_supported(
                     &pending.effective_file_system_policy,
-                    use_legacy_landlock,
                     allow_proxy_network,
                     is_wsl1(),
                 )?;
@@ -372,7 +371,6 @@ impl SandboxManager {
                     pending.native_command_cwd.as_path(),
                     &pending.effective_permission_profile,
                     pending.native_sandbox_policy_cwd.as_path(),
-                    use_legacy_landlock,
                     allow_proxy_network,
                 );
                 let mut full_command = Vec::with_capacity(1 + args.len());
@@ -636,7 +634,7 @@ fn ensure_linux_bubblewrap_is_supported(
     is_wsl1: bool,
 ) -> Result<(), SandboxTransformError> {
     let requires_bubblewrap = allow_network_for_proxy
-        || (!use_legacy_landlock && !file_system_sandbox_policy.has_full_disk_write_access());
+        || !file_system_sandbox_policy.has_full_disk_write_access();
     if is_wsl1 && requires_bubblewrap {
         return Err(SandboxTransformError::Wsl1UnsupportedForBubblewrap);
     }

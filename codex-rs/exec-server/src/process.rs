@@ -1,9 +1,8 @@
 use std::collections::VecDeque;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 
+use async_trait::async_trait;
 use tokio::sync::broadcast;
 use tokio::sync::watch;
 
@@ -11,7 +10,6 @@ use crate::ExecServerError;
 use crate::ProcessId;
 use crate::protocol::ExecParams;
 use crate::protocol::ProcessOutputChunk;
-use crate::protocol::ProcessSignal;
 use crate::protocol::ReadResponse;
 use crate::protocol::WriteResponse;
 
@@ -26,7 +24,7 @@ pub struct StartedExecProcess {
 /// stdout, stderr, or pty bytes. `Exited` reports the process exit status, while
 /// `Closed` means all output streams have ended and no more output events will
 /// arrive. `Failed` is used when the process session cannot continue, for
-/// example because the remote environment connection disconnected.
+/// example because the remote executor connection disconnected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecProcessEvent {
     Output(ProcessOutputChunk),
@@ -163,6 +161,7 @@ impl ExecProcessEventReceiver {
 /// `read` is the request/response API for callers that want to page through
 /// buffered output, while `subscribe_events` is the streaming API for callers
 /// that want output and lifecycle changes delivered as they happen.
+#[async_trait]
 pub trait ExecProcess: Send + Sync {
     fn process_id(&self) -> &ProcessId;
 
@@ -170,29 +169,22 @@ pub trait ExecProcess: Send + Sync {
 
     fn subscribe_events(&self) -> ExecProcessEventReceiver;
 
-    fn read(
+    async fn read(
         &self,
         after_seq: Option<u64>,
         max_bytes: Option<usize>,
         wait_ms: Option<u64>,
-    ) -> ExecProcessFuture<'_, ReadResponse>;
+    ) -> Result<ReadResponse, ExecServerError>;
 
-    fn write(&self, chunk: Vec<u8>) -> ExecProcessFuture<'_, WriteResponse>;
+    async fn write(&self, chunk: Vec<u8>) -> Result<WriteResponse, ExecServerError>;
 
-    fn signal(&self, signal: ProcessSignal) -> ExecProcessFuture<'_, ()>;
-
-    fn terminate(&self) -> ExecProcessFuture<'_, ()>;
+    async fn terminate(&self) -> Result<(), ExecServerError>;
 }
 
-pub type ExecProcessFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, ExecServerError>> + Send + 'a>>;
-
+#[async_trait]
 pub trait ExecBackend: Send + Sync {
-    fn start(&self, params: ExecParams) -> ExecBackendFuture<'_>;
+    async fn start(&self, params: ExecParams) -> Result<StartedExecProcess, ExecServerError>;
 }
-
-pub type ExecBackendFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<StartedExecProcess, ExecServerError>> + Send + 'a>>;
 
 #[cfg(test)]
 mod tests {

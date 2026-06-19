@@ -4,13 +4,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-use crate::DefaultEnvironmentProvider;
-use crate::Environment;
-use crate::EnvironmentProvider;
-use crate::EnvironmentProviderFuture;
 use crate::ExecServerError;
 use crate::client_api::DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT;
 use crate::client_api::DEFAULT_REMOTE_EXEC_SERVER_INITIALIZE_TIMEOUT;
@@ -29,7 +26,6 @@ const MAX_ENVIRONMENT_ID_LEN: usize = 64;
 #[serde(deny_unknown_fields)]
 struct EnvironmentsToml {
     default: Option<String>,
-    include_local: Option<bool>,
 
     #[serde(default)]
     environments: Vec<EnvironmentToml>,
@@ -50,10 +46,9 @@ struct EnvironmentToml {
     initialize_timeout_sec: Option<Duration>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct TomlEnvironmentProvider {
     default: EnvironmentDefault,
-    include_local: bool,
     environments: Vec<(String, ExecServerTransportParams)>,
 }
 
@@ -67,34 +62,27 @@ impl TomlEnvironmentProvider {
         config: EnvironmentsToml,
         config_dir: Option<&Path>,
     ) -> Result<Self, ExecServerError> {
-        let EnvironmentsToml {
-            default,
-            include_local,
-            environments,
-        } = config;
-        let include_local = include_local.unwrap_or(true);
-        let mut ids = HashSet::new();
-        if include_local {
-            ids.insert(LOCAL_ENVIRONMENT_ID.to_string());
-        }
-        let mut parsed_environments = Vec::with_capacity(environments.len());
-        for item in environments {
+        let mut ids = HashSet::from([LOCAL_ENVIRONMENT_ID.to_string()]);
+        let mut environments = Vec::with_capacity(config.environments.len());
+        for item in config.environments {
             let (id, transport) = parse_environment_toml(item, config_dir)?;
             if !ids.insert(id.clone()) {
                 return Err(ExecServerError::Protocol(format!(
                     "environment id `{id}` is duplicated"
                 )));
             }
-            parsed_environments.push((id, transport));
+            environments.push((id, transport));
         }
-        let default = normalize_default_environment_id(default.as_deref(), include_local, &ids)?;
+        let default = normalize_default_environment_id(config.default.as_deref(), &ids)?;
         Ok(Self {
             default,
-            include_local,
-            environments: parsed_environments,
+            environments,
         })
     }
+}
 
+#[async_trait]
+impl EnvironmentProvider for TomlEnvironmentProvider {
     async fn snapshot(&self) -> Result<EnvironmentProviderSnapshot, ExecServerError> {
         let default = match &self.default {
             EnvironmentDefault::Disabled => EnvironmentDefault::Disabled,
@@ -103,16 +91,10 @@ impl TomlEnvironmentProvider {
             }
         };
         Ok(EnvironmentProviderSnapshot {
-            environments,
-            default: self.default.clone(),
-            include_local: self.include_local,
+            environments: Vec::new(),
+            default,
+            include_local: true,
         })
-    }
-}
-
-impl EnvironmentProvider for TomlEnvironmentProvider {
-    fn snapshot(&self) -> EnvironmentProviderFuture<'_> {
-        Box::pin(TomlEnvironmentProvider::snapshot(self))
     }
 }
 
@@ -224,17 +206,12 @@ pub(crate) fn environment_provider_from_codex_home(
 
 fn normalize_default_environment_id(
     default: Option<&str>,
-    include_local: bool,
     ids: &HashSet<String>,
 ) -> Result<EnvironmentDefault, ExecServerError> {
     let Some(default) = default.map(str::trim) else {
-        return if include_local {
-            Ok(EnvironmentDefault::EnvironmentId(
-                LOCAL_ENVIRONMENT_ID.to_string(),
-            ))
-        } else {
-            Ok(EnvironmentDefault::Disabled)
-        };
+        return Ok(EnvironmentDefault::EnvironmentId(
+            LOCAL_ENVIRONMENT_ID.to_string(),
+        ));
     };
     if default.is_empty() {
         return Err(ExecServerError::Protocol(
@@ -347,7 +324,6 @@ mod tests {
     async fn toml_provider_uses_local_environment_and_ignores_configured_remote_environments() {
         let provider = TomlEnvironmentProvider::new(EnvironmentsToml {
             default: Some("ssh-dev".to_string()),
-            include_local: None,
             environments: vec![
                 EnvironmentToml {
                     id: "devbox".to_string(),
@@ -403,7 +379,6 @@ mod tests {
     async fn toml_provider_default_none_disables_default() {
         let provider = TomlEnvironmentProvider::new(EnvironmentsToml {
             default: Some("none".to_string()),
-            include_local: None,
             environments: Vec::new(),
         })
         .expect("provider");
@@ -411,55 +386,6 @@ mod tests {
 
         assert!(snapshot.include_local);
         assert_eq!(snapshot.default, EnvironmentDefault::Disabled);
-    }
-
-    #[tokio::test]
-    async fn toml_provider_can_disable_local_environment() {
-        let provider = TomlEnvironmentProvider::new(EnvironmentsToml {
-            default: Some("ssh-dev".to_string()),
-            include_local: Some(false),
-            environments: vec![EnvironmentToml {
-                id: "ssh-dev".to_string(),
-                program: Some("ssh".to_string()),
-                ..Default::default()
-            }],
-        })
-        .expect("provider");
-        let snapshot = provider.snapshot().await.expect("environments");
-
-        assert!(!snapshot.include_local);
-        assert_eq!(
-            snapshot.default,
-            EnvironmentDefault::EnvironmentId("ssh-dev".to_string())
-        );
-    }
-
-    #[tokio::test]
-    async fn toml_provider_without_local_and_default_omitted_disables_default() {
-        let provider = TomlEnvironmentProvider::new(EnvironmentsToml {
-            include_local: Some(false),
-            ..Default::default()
-        })
-        .expect("provider");
-        let snapshot = provider.snapshot().await.expect("environments");
-
-        assert!(!snapshot.include_local);
-        assert_eq!(snapshot.default, EnvironmentDefault::Disabled);
-    }
-
-    #[test]
-    fn toml_provider_rejects_local_default_when_local_is_disabled() {
-        let err = TomlEnvironmentProvider::new(EnvironmentsToml {
-            default: Some(LOCAL_ENVIRONMENT_ID.to_string()),
-            include_local: Some(false),
-            environments: Vec::new(),
-        })
-        .expect_err("local default without local environment should fail");
-
-        assert_eq!(
-            err.to_string(),
-            "exec-server protocol error: default environment `local` is not configured"
-        );
     }
 
     #[test]
@@ -536,7 +462,6 @@ mod tests {
         for (item, expected) in cases {
             let err = TomlEnvironmentProvider::new(EnvironmentsToml {
                 default: None,
-                include_local: None,
                 environments: vec![item],
             })
             .expect_err("invalid item should fail");
@@ -554,7 +479,6 @@ mod tests {
         let provider = TomlEnvironmentProvider::new_with_config_dir(
             EnvironmentsToml {
                 default: None,
-                include_local: None,
                 environments: vec![EnvironmentToml {
                     id: "ssh-dev".to_string(),
                     program: Some("ssh".to_string()),
@@ -566,25 +490,17 @@ mod tests {
         )
         .expect("provider");
 
-        let ExecServerTransportParams::StdioCommand {
-            command,
-            initialize_timeout,
-        } = &provider.environments[0].1
-        else {
-            panic!("expected stdio transport");
-        };
         assert_eq!(
-            command,
-            &StdioExecServerCommand {
-                program: "ssh".to_string(),
-                args: Vec::new(),
-                env: HashMap::new(),
-                cwd: Some(config_dir.path().join("workspace")),
+            provider.environments[0].1,
+            ExecServerTransportParams::StdioCommand {
+                command: StdioExecServerCommand {
+                    program: "ssh".to_string(),
+                    args: Vec::new(),
+                    env: HashMap::new(),
+                    cwd: Some(config_dir.path().join("workspace")),
+                },
+                initialize_timeout: DEFAULT_REMOTE_EXEC_SERVER_INITIALIZE_TIMEOUT,
             }
-        );
-        assert_eq!(
-            *initialize_timeout,
-            DEFAULT_REMOTE_EXEC_SERVER_INITIALIZE_TIMEOUT
         );
     }
 
@@ -592,7 +508,6 @@ mod tests {
     fn toml_provider_parses_configured_transport_timeouts() {
         let provider = TomlEnvironmentProvider::new(EnvironmentsToml {
             default: None,
-            include_local: None,
             environments: vec![
                 EnvironmentToml {
                     id: "devbox".to_string(),
@@ -611,42 +526,32 @@ mod tests {
         })
         .expect("provider");
 
-        let ExecServerTransportParams::WebSocketUrl {
-            websocket_url,
-            connect_timeout,
-            initialize_timeout,
-        } = &provider.environments[0].1
-        else {
-            panic!("expected websocket transport");
-        };
-        assert_eq!(websocket_url, "ws://127.0.0.1:8765");
-        assert_eq!(*connect_timeout, Duration::from_secs(12));
-        assert_eq!(*initialize_timeout, Duration::from_secs(34));
-
-        let ExecServerTransportParams::StdioCommand {
-            command,
-            initialize_timeout,
-        } = &provider.environments[1].1
-        else {
-            panic!("expected stdio transport");
-        };
         assert_eq!(
-            command,
-            &StdioExecServerCommand {
-                program: "ssh".to_string(),
-                args: Vec::new(),
-                env: HashMap::new(),
-                cwd: None,
+            provider.environments[0].1,
+            ExecServerTransportParams::WebSocketUrl {
+                websocket_url: "ws://127.0.0.1:8765".to_string(),
+                connect_timeout: Duration::from_secs(12),
+                initialize_timeout: Duration::from_secs(34),
             }
         );
-        assert_eq!(*initialize_timeout, Duration::from_secs(56));
+        assert_eq!(
+            provider.environments[1].1,
+            ExecServerTransportParams::StdioCommand {
+                command: StdioExecServerCommand {
+                    program: "ssh".to_string(),
+                    args: Vec::new(),
+                    env: HashMap::new(),
+                    cwd: None,
+                },
+                initialize_timeout: Duration::from_secs(56),
+            }
+        );
     }
 
     #[test]
     fn toml_provider_rejects_relative_stdio_cwd_without_config_dir() {
         let err = TomlEnvironmentProvider::new(EnvironmentsToml {
             default: None,
-            include_local: None,
             environments: vec![EnvironmentToml {
                 id: "ssh-dev".to_string(),
                 program: Some("ssh".to_string()),
@@ -666,7 +571,6 @@ mod tests {
     fn toml_provider_rejects_duplicate_ids() {
         let err = TomlEnvironmentProvider::new(EnvironmentsToml {
             default: None,
-            include_local: None,
             environments: vec![
                 EnvironmentToml {
                     id: "devbox".to_string(),
@@ -693,7 +597,6 @@ mod tests {
         let id = "a".repeat(MAX_ENVIRONMENT_ID_LEN + 1);
         let err = TomlEnvironmentProvider::new(EnvironmentsToml {
             default: None,
-            include_local: None,
             environments: vec![EnvironmentToml {
                 id: id.clone(),
                 url: Some("ws://127.0.0.1:8765".to_string()),
@@ -714,7 +617,6 @@ mod tests {
     fn toml_provider_rejects_unknown_default() {
         let err = TomlEnvironmentProvider::new(EnvironmentsToml {
             default: Some("missing".to_string()),
-            include_local: None,
             environments: Vec::new(),
         })
         .expect_err("unknown default should fail");
@@ -733,7 +635,6 @@ mod tests {
             &path,
             r#"
 default = "ssh-dev"
-include_local = false
 
 [[environments]]
 id = "devbox"
@@ -755,7 +656,6 @@ CODEX_LOG = "debug"
         let environments = load_environments_toml(&path).expect("environments.toml");
 
         assert_eq!(environments.default.as_deref(), Some("ssh-dev"));
-        assert_eq!(environments.include_local, Some(false));
         assert_eq!(environments.environments.len(), 2);
         assert_eq!(
             environments.environments[0],
@@ -819,7 +719,6 @@ unknown = true
     fn toml_provider_rejects_malformed_websocket_url() {
         let err = TomlEnvironmentProvider::new(EnvironmentsToml {
             default: None,
-            include_local: None,
             environments: vec![EnvironmentToml {
                 id: "devbox".to_string(),
                 url: Some("ws://".to_string()),
@@ -842,7 +741,6 @@ unknown = true
             codex_home.path().join(ENVIRONMENTS_TOML_FILE),
             r#"
 default = "none"
-include_local = false
 "#,
         )
         .expect("write environments.toml");
@@ -857,7 +755,7 @@ include_local = false
             .map(|(id, _environment)| id)
             .collect();
 
-        assert!(!snapshot.include_local);
+        assert!(snapshot.include_local);
         assert!(!environment_ids.contains(&LOCAL_ENVIRONMENT_ID.to_string()));
         assert_eq!(snapshot.default, EnvironmentDefault::Disabled);
     }

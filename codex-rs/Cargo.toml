@@ -128,6 +128,9 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+codex-bwrap = { path = "bwrap" }
+codex-backend-openapi-models = { path = "codex-backend-openapi-models" }
+codex-thread-manager-sample = { path = "thread-manager-sample" }
 opentelemetry = "0.31.0"
 opentelemetry-appender-tracing = "0.31.0"
 opentelemetry-otlp = "0.31.0"

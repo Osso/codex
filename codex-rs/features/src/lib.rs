@@ -285,6 +285,14 @@ pub enum Feature {
     ResponsesWebsockets,
     /// Legacy rollout flag for Responses API WebSocket transport v2 experiments.
     ResponsesWebsocketsV2,
+    /// Enable thread lifecycle analytics emitted via the app-server analytics pipeline.
+    GeneralAnalytics,
+    /// Append additional AGENTS.md guidance to user instructions.
+    ChildAgentsMd,
+    /// Enable Hostrun, a persistent JavaScript host-automation runtime.
+    Hostrun,
+    /// Send `response.processed` over Responses API websockets after a turn response is recorded.
+    ResponsesWebsocketResponseProcessed,
 }
 
 impl Feature {
