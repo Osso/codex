@@ -74,17 +74,6 @@ impl From<codex_app_server_protocol::AuthMode> for TelemetryAuthMode {
     }
 }
 
-impl From<AuthMode> for TelemetryAuthMode {
-    fn from(value: AuthMode) -> Self {
-        match value {
-            AuthMode::ApiKey => Self::ApiKey,
-            AuthMode::Chatgpt | AuthMode::ChatgptAuthTokens | AuthMode::AgentIdentity => {
-                Self::Chatgpt
-            }
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AuthEnvTelemetryMetadata {
     pub openai_api_key_env_present: bool,

@@ -1,4 +1,5 @@
 use std::fmt;
+use crate::amazon_bedrock::AmazonBedrockModelProvider;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
