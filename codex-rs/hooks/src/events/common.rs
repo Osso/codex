@@ -1,4 +1,5 @@
 use codex_apply_patch::ApplyPatchFileChange;
+use codex_utils_path_uri::PathUri;
 use codex_apply_patch::MaybeApplyPatchVerified;
 use codex_exec_server::LOCAL_FS;
 use codex_protocol::protocol::HookCompletedEvent;
@@ -111,7 +112,10 @@ pub(crate) fn matcher_pattern_for_event(
         | HookEventName::SessionStart
         | HookEventName::PreCompact
         | HookEventName::PostCompact => matcher,
-        HookEventName::UserPromptSubmit | HookEventName::Stop => None,
+        HookEventName::UserPromptSubmit
+        | HookEventName::Stop
+        | HookEventName::SubagentStart
+        | HookEventName::SubagentStop => None,
     }
 }
 
@@ -167,7 +171,7 @@ pub(crate) async fn command_input_tool_fields(
 
 async fn apply_patch_tool_input(input: &str, cwd: &AbsolutePathBuf) -> Option<Value> {
     let argv = vec!["apply_patch".to_string(), input.to_string()];
-    match codex_apply_patch::maybe_parse_apply_patch_verified(&argv, cwd, LOCAL_FS.as_ref(), None)
+    match codex_apply_patch::maybe_parse_apply_patch_verified(&argv, &PathUri::from_abs_path(cwd), LOCAL_FS.as_ref(), None)
         .await
     {
         MaybeApplyPatchVerified::Body(action) => {
@@ -179,7 +183,7 @@ async fn apply_patch_tool_input(input: &str, cwd: &AbsolutePathBuf) -> Option<Va
 
             match change {
                 ApplyPatchFileChange::Add { content } => Some(serde_json::json!({
-                    "file_path": path.display().to_string(),
+                    "file_path": path.to_path_buf().display().to_string(),
                     "content": content,
                 })),
                 ApplyPatchFileChange::Delete { .. } => None,
@@ -188,9 +192,9 @@ async fn apply_patch_tool_input(input: &str, cwd: &AbsolutePathBuf) -> Option<Va
                     move_path,
                     new_content,
                 } => {
-                    let file_path = move_path.as_deref().unwrap_or(path);
+                    let file_path = move_path.as_ref().unwrap_or(path);
                     Some(serde_json::json!({
-                        "file_path": file_path.display().to_string(),
+                        "file_path": file_path.to_path_buf().display().to_string(),
                         "content": new_content,
                     }))
                 }

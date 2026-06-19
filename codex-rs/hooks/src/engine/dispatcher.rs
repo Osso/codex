@@ -59,7 +59,10 @@ pub(crate) fn select_handlers_for_matcher_inputs(
                         .any(|input| matches_matcher(handler.matcher.as_deref(), Some(input)))
                 }
             }
-            HookEventName::UserPromptSubmit | HookEventName::Stop => true,
+            HookEventName::UserPromptSubmit
+            | HookEventName::Stop
+            | HookEventName::SubagentStart
+            | HookEventName::SubagentStop => true,
         })
         .cloned()
         .collect()
@@ -146,7 +149,9 @@ fn scope_for_event(event_name: HookEventName) -> HookScope {
         | HookEventName::PreCompact
         | HookEventName::PostCompact
         | HookEventName::UserPromptSubmit
-        | HookEventName::Stop => HookScope::Turn,
+        | HookEventName::Stop
+        | HookEventName::SubagentStart
+        | HookEventName::SubagentStop => HookScope::Turn,
     }
 }
 
