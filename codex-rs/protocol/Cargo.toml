@@ -20,6 +20,7 @@ codex-execpolicy = { workspace = true }
 codex-network-proxy = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 codex-utils-image = { workspace = true }
+codex-utils-path-uri = { workspace = true }
 codex-utils-string = { workspace = true }
 encoding_rs = { workspace = true }
 globset = { workspace = true }
@@ -65,7 +66,6 @@ tempfile = { workspace = true }
 # `icu_provider`: contains a required `sync` feature for `icu_decimal`
 # `strum`: as strum_macros in non-nightly builds
 ignored = ["icu_provider", "strum"]
-
 [package.metadata.cargo-machete]
 # Same reasons as cargo-shear above.
-ignored = ["icu_provider", "strum"]
+# `strum`: is referenced by generated `EnumIter` derive implementations

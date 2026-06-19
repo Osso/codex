@@ -1,32 +1,64 @@
-//! No-op analytics stubs. The real telemetry pipeline has been removed;
-//! all types and methods are preserved for API compatibility but do nothing.
+mod accepted_lines;
+#[cfg(debug_assertions)]
+mod analytics_capture;
+mod client;
+mod events;
+mod facts;
+mod reducer;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use codex_app_server_protocol::ClientRequest;
-use codex_app_server_protocol::ClientResponsePayload;
-use codex_app_server_protocol::InitializeParams;
-use codex_app_server_protocol::JSONRPCErrorError;
-use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ServerNotification;
-use codex_app_server_protocol::ServerRequest;
-use codex_app_server_protocol::ServerResponse;
-use codex_login::AuthManager;
-use codex_plugin::PluginTelemetryMetadata;
-use codex_protocol::approvals::NetworkApprovalProtocol;
-use codex_protocol::models::AdditionalPermissionProfile;
-use codex_protocol::models::SandboxPermissions;
-use codex_protocol::protocol::GuardianAssessmentOutcome;
-use codex_protocol::protocol::GuardianCommandSource;
-use codex_protocol::protocol::GuardianRiskLevel;
-use codex_protocol::protocol::GuardianUserAuthorization;
-use codex_protocol::protocol::HookEventName;
-use codex_protocol::protocol::HookRunStatus;
-use codex_protocol::protocol::HookSource;
-use codex_protocol::protocol::SkillScope;
-use codex_protocol::protocol::SubAgentSource;
-use codex_protocol::protocol::TokenUsage;
+pub use accepted_lines::accepted_line_fingerprints_from_unified_diff;
+pub use accepted_lines::fingerprint_hash;
+pub use client::AnalyticsEventsClient;
+pub use events::AppServerRpcTransport;
+pub use events::GuardianApprovalRequestSource;
+pub use events::GuardianReviewAnalyticsResult;
+pub use events::GuardianReviewDecision;
+pub use events::GuardianReviewEventParams;
+pub use events::GuardianReviewFailureReason;
+pub use events::GuardianReviewSessionAnalyticsParams;
+pub use events::GuardianReviewSessionKind;
+pub use events::GuardianReviewTerminalStatus;
+pub use events::GuardianReviewTrackContext;
+pub use events::GuardianReviewedAction;
+pub use facts::AcceptedLineFingerprint;
+pub use facts::AnalyticsJsonRpcError;
+pub use facts::AppInvocation;
+pub use facts::CodexCompactionEvent;
+pub use facts::CodexErrKind;
+pub use facts::CodexGoalEvent;
+pub use facts::CodexTurnSteerEvent;
+pub use facts::CompactionImplementation;
+pub use facts::CompactionPhase;
+pub use facts::CompactionReason;
+pub use facts::CompactionStatus;
+pub use facts::CompactionStrategy;
+pub use facts::CompactionTrigger;
+pub use facts::ExternalAgentConfigImportCompletedInput;
+pub use facts::ExternalAgentConfigImportFailureInput;
+pub use facts::GoalEventKind;
+pub use facts::HookRunFact;
+pub use facts::InputError;
+pub use facts::InvocationType;
+pub use facts::SkillInvocation;
+pub use facts::SubAgentThreadStartedInput;
+pub use facts::ThreadInitializationMode;
+pub use facts::TrackEventsContext;
+pub use facts::TurnCodexErrorFact;
+pub use facts::TurnProfile;
+pub use facts::TurnProfileFact;
+pub use facts::TurnResolvedConfigFact;
+pub use facts::TurnStatus;
+pub use facts::TurnSteerRejectionReason;
+pub use facts::TurnSteerRequestError;
+pub use facts::TurnSteerResult;
+pub use facts::TurnTokenUsageFact;
+pub use facts::build_track_events_context;
+
+#[cfg(test)]
+mod analytics_client_tests;
 
 pub fn now_unix_seconds() -> u64 {
     std::time::SystemTime::now()

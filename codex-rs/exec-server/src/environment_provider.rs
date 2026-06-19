@@ -1,4 +1,5 @@
-use async_trait::async_trait;
+use std::future::Future;
+use std::pin::Pin;
 
 use crate::Environment;
 use crate::ExecServerError;
@@ -9,14 +10,16 @@ use crate::environment::LOCAL_ENVIRONMENT_ID;
 ///
 /// Implementations own a startup snapshot containing both the available
 /// environment list in configured order and the default environment
-/// selection. Providers can return provider-owned environments; `include_local`
-/// controls whether `EnvironmentManager` should add the local environment to
-/// the snapshot.
-#[async_trait]
+/// selection. Providers should only return provider-owned remote environments;
+/// `include_local` controls whether `EnvironmentManager` should add the local
+/// environment to the snapshot.
 pub trait EnvironmentProvider: Send + Sync {
     /// Returns the provider-owned environment startup snapshot.
-    async fn snapshot(&self) -> Result<EnvironmentProviderSnapshot, ExecServerError>;
+    fn snapshot(&self) -> EnvironmentProviderFuture<'_>;
 }
+
+pub type EnvironmentProviderFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<EnvironmentProviderSnapshot, ExecServerError>> + Send + 'a>>;
 
 #[derive(Clone, Debug)]
 pub struct EnvironmentProviderSnapshot {
@@ -67,10 +70,9 @@ impl DefaultEnvironmentProvider {
     }
 }
 
-#[async_trait]
 impl EnvironmentProvider for DefaultEnvironmentProvider {
-    async fn snapshot(&self) -> Result<EnvironmentProviderSnapshot, ExecServerError> {
-        Ok(self.snapshot_inner())
+    fn snapshot(&self) -> EnvironmentProviderFuture<'_> {
+        Box::pin(async { Ok(self.snapshot_inner()) })
     }
 }
 

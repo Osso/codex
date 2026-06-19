@@ -1,6 +1,5 @@
 ---
 source: tui/src/chatwidget/tests/permissions.rs
-assertion_line: 148
 expression: popup
 ---
   Enable full access?

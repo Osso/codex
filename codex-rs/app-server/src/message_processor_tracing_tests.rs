@@ -20,7 +20,7 @@ use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_arg0::Arg0DispatchPaths;
-use codex_config::CloudRequirementsLoader;
+use codex_config::CloudConfigBundleLoader;
 use codex_config::LoaderOverrides;
 use codex_core::config::Config;
 use codex_core::config::ConfigBuilder;
@@ -170,6 +170,8 @@ async fn build_test_processor(
         config.codex_home.to_path_buf(),
         Vec::new(),
         LoaderOverrides::default(),
+        /*strict_config*/ false,
+        CloudConfigBundleLoader::default(),
         Arg0DispatchPaths::default(),
         Arc::new(codex_config::NoopThreadConfigLoader),
     );
@@ -321,8 +323,48 @@ async fn remote_control_origin_rejects_device_key_requests() -> Result<()> {
 #[serial(app_server_tracing)]
 async fn thread_start_creates_thread() -> Result<()> {
     let mut harness = TracingHarness::new().await?;
-    let response: ThreadStartResponse = harness
-        .start_thread(/*request_id*/ 20_002, /*trace*/ None)
+    let thread_start_response = harness.start_thread(/*request_id*/ 2, /*trace*/ None).await;
+    let thread_id = thread_start_response.thread.id.clone();
+
+    harness.reset_tracing();
+
+    let RemoteTrace {
+        trace_id: remote_trace_id,
+        parent_span_id: remote_parent_span_id,
+        context: remote_trace,
+    } = RemoteTrace::new("00000000000000000000000000000077", "0000000000000088");
+    let turn_start_response: TurnStartResponse = harness
+        .request(
+            ClientRequest::TurnStart {
+                request_id: RequestId::Integer(3),
+                params: TurnStartParams {
+                    environments: None,
+                    thread_id,
+                    client_user_message_id: None,
+                    input: vec![UserInput::Text {
+                        text: "hello".to_string(),
+                        text_elements: Vec::new(),
+                    }],
+                    responsesapi_client_metadata: None,
+                    additional_context: None,
+                    cwd: None,
+                    runtime_workspace_roots: None,
+                    approval_policy: None,
+                    sandbox_policy: None,
+                    permissions: None,
+                    approvals_reviewer: None,
+                    model: None,
+                    service_tier: None,
+                    effort: None,
+                    summary: None,
+                    personality: None,
+                    output_schema: None,
+                    collaboration_mode: None,
+                    multi_agent_mode: None,
+                },
+            },
+            Some(remote_trace),
+        )
         .await;
     assert!(!response.thread.id.is_empty());
     harness.shutdown().await;

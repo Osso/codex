@@ -1,4 +1,5 @@
 use super::*;
+use crate::unified_exec::clamp_yield_time;
 use pretty_assertions::assert_eq;
 use tokio::time::Duration;
 use tokio::time::Instant;
@@ -66,24 +67,18 @@ fn env_overlay_for_exec_server_keeps_runtime_changes_only() {
 }
 
 #[test]
-fn exec_server_params_use_env_policy_overlay_contract() {
+fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
     let cwd: codex_utils_absolute_path::AbsolutePathBuf = std::env::current_dir()
         .expect("current dir")
         .try_into()
         .expect("absolute path");
-    let sandbox_policy = codex_protocol::protocol::SandboxPolicy::DangerFullAccess;
     let file_system_sandbox_policy =
-        codex_protocol::permissions::FileSystemSandboxPolicy::from(&sandbox_policy);
+        codex_protocol::permissions::FileSystemSandboxPolicy::unrestricted();
     let network_sandbox_policy = codex_protocol::permissions::NetworkSandboxPolicy::Restricted;
-    let permission_profile =
-        codex_protocol::models::PermissionProfile::from_runtime_permissions_with_enforcement(
-            codex_protocol::models::SandboxEnforcement::from_legacy_sandbox_policy(&sandbox_policy),
-            &file_system_sandbox_policy,
-            network_sandbox_policy,
-        );
+    let permission_profile = codex_protocol::models::PermissionProfile::Disabled;
     let request = ExecRequest {
         command: vec!["bash".to_string(), "-lc".to_string(), "true".to_string()],
-        cwd: cwd.clone(),
+        cwd: cwd.clone().into(),
         env: HashMap::from([
             ("HOME".to_string(), "/client-home".to_string()),
             ("PATH".to_string(), "/sandbox-path".to_string()),
@@ -103,10 +98,12 @@ fn exec_server_params_use_env_policy_overlay_contract() {
             ]),
         }),
         network: None,
+        network_environment_id: None,
         expiration: crate::exec::ExecExpiration::DefaultTimeout,
         capture_policy: crate::exec::ExecCapturePolicy::ShellTool,
         sandbox: codex_sandboxing::SandboxType::None,
-        windows_sandbox_policy_cwd: cwd,
+        windows_sandbox_policy_cwd: cwd.clone().into(),
+        windows_sandbox_workspace_roots: vec![cwd],
         windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
         windows_sandbox_private_desktop: false,
         permission_profile,
@@ -120,6 +117,7 @@ fn exec_server_params_use_env_policy_overlay_contract() {
         exec_server_params_for_request(/*process_id*/ 123, &request, /*tty*/ true);
 
     assert_eq!(params.process_id.as_str(), "123");
+    assert_eq!(params.cwd, request.cwd);
     assert!(params.env_policy.is_some());
     assert_eq!(
         params.env,
@@ -133,6 +131,32 @@ fn exec_server_params_use_env_policy_overlay_contract() {
 #[test]
 fn exec_server_process_id_matches_unified_exec_process_id() {
     assert_eq!(exec_server_process_id(/*process_id*/ 4321), "4321");
+}
+
+#[cfg(windows)]
+#[test]
+fn initial_exec_yield_time_uses_windows_floor() {
+    let above_max_yield_time_ms = crate::unified_exec::MAX_YIELD_TIME_MS + 1;
+
+    assert_eq!(
+        clamp_yield_time(/*yield_time_ms*/ 1_000),
+        crate::unified_exec::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS
+    );
+    assert_eq!(clamp_yield_time(/*yield_time_ms*/ 10_000), 10_000);
+    assert_eq!(
+        clamp_yield_time(/*yield_time_ms*/ above_max_yield_time_ms),
+        crate::unified_exec::MAX_YIELD_TIME_MS
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn initial_exec_yield_time_has_no_platform_floor() {
+    assert_eq!(clamp_yield_time(/*yield_time_ms*/ 1_000), 1_000);
+    assert_eq!(
+        clamp_yield_time(/*yield_time_ms*/ 1),
+        crate::unified_exec::MIN_YIELD_TIME_MS
+    );
 }
 
 #[tokio::test]
@@ -171,15 +195,21 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
             "-lc".to_string(),
             "echo before".to_string(),
         ],
+        shell_type: crate::shell::ShellType::Sh,
         hook_command: "echo before".to_string(),
         process_id: 123,
         yield_time_ms: 1000,
         max_output_tokens: None,
-        cwd: turn.cwd.clone(),
-        environment: turn
+        #[allow(deprecated)]
+        cwd: turn.cwd.clone().into(),
+        #[allow(deprecated)]
+        sandbox_cwd: turn.cwd.clone().into(),
+        turn_environment: turn
             .environments
-            .primary_environment()
+            .primary()
+            .cloned()
             .expect("primary environment"),
+        shell_mode: codex_tools::UnifiedExecShellMode::Direct,
         network: None,
         tty: true,
         sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
@@ -201,7 +231,8 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
         /*process_started_alive*/ false,
         &context,
         &request,
-        turn.cwd.clone(),
+        #[allow(deprecated)]
+        turn.cwd.clone().into(),
         transcript,
         "PRE_DENIAL_MARKER".to_string(),
         "Network access denied".to_string(),

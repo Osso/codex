@@ -8,6 +8,8 @@ use crate::test_support::models_manager_with_provider;
 use crate::tools::context::ExecCommandToolOutput;
 use crate::tools::context::ToolCallSource;
 use crate::tools::handlers::ExecCommandHandler;
+use crate::tools::context::ToolOutput;
+use crate::tools::context::ToolPayload;
 use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_app_server_protocol::ConfigLayerSource;
 use codex_config::ConfigLayerEntry;
@@ -23,6 +25,7 @@ use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::models::AdditionalPermissionProfile as PermissionProfile;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::NetworkPermissions;
+use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::request_permissions::PermissionGrantScope;
@@ -48,8 +51,23 @@ use tempfile::tempdir;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-fn exec_output_text(output: &ExecCommandToolOutput) -> String {
-    String::from_utf8_lossy(&output.raw_output).to_string()
+fn expect_text_output<T>(output: &T) -> String
+where
+    T: ToolOutput + ?Sized,
+{
+    let response = output.to_response_item(
+        "call-guardian",
+        &ToolPayload::Function {
+            arguments: "{}".to_string(),
+        },
+    );
+    match response {
+        ResponseInputItem::FunctionCallOutput { output, .. }
+        | ResponseInputItem::CustomToolCallOutput { output, .. } => {
+            output.body.to_text().unwrap_or_default()
+        }
+        other => panic!("expected function output, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -80,11 +98,11 @@ async fn request_permissions_routes_to_guardian_when_reviewer_is_enabled() {
         .approval_policy
         .set(AskForApproval::OnRequest)
         .expect("test setup should allow updating approval policy");
-    turn_context_raw
+    let mut config = (*turn_context_raw.config).clone();
+    config
         .features
         .enable(Feature::GuardianApproval)
         .expect("test setup should allow enabling guardian approvals");
-    let mut config = (*turn_context_raw.config).clone();
     config.approvals_reviewer = ApprovalsReviewer::AutoReview;
     config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
     let config = Arc::new(config);
@@ -108,15 +126,22 @@ async fn request_permissions_routes_to_guardian_when_reviewer_is_enabled() {
         }),
         ..RequestPermissionProfile::default()
     };
+    let environment = turn_context
+        .environments
+        .primary()
+        .expect("primary environment")
+        .selection();
     let response = tokio::time::timeout(
         Duration::from_secs(45),
-        session.request_permissions(
+        session.request_permissions_for_environment(
             &turn_context,
             "perm-call-1".to_string(),
             RequestPermissionsArgs {
+                environment_id: None,
                 reason: Some("need network".to_string()),
                 permissions: requested_permissions.clone(),
             },
+            environment,
             CancellationToken::new(),
         ),
     )
@@ -132,7 +157,9 @@ async fn request_permissions_routes_to_guardian_when_reviewer_is_enabled() {
         })
     );
     assert_eq!(
-        session.granted_turn_permissions().await,
+        session
+            .granted_turn_permissions(codex_exec_server::LOCAL_ENVIRONMENT_ID)
+            .await,
         Some(requested_permissions.into())
     );
 
@@ -159,11 +186,11 @@ async fn request_permissions_guardian_review_stops_when_cancelled() {
         .approval_policy
         .set(AskForApproval::OnRequest)
         .expect("test setup should allow updating approval policy");
-    turn_context_raw
+    let mut config = (*turn_context_raw.config).clone();
+    config
         .features
         .enable(Feature::GuardianApproval)
         .expect("test setup should allow enabling guardian approvals");
-    let mut config = (*turn_context_raw.config).clone();
     config.approvals_reviewer = ApprovalsReviewer::AutoReview;
     config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
     let config = Arc::new(config);
@@ -195,14 +222,21 @@ async fn request_permissions_guardian_review_stops_when_cancelled() {
         let requested_permissions = requested_permissions.clone();
         let cancellation_token = cancellation_token.clone();
         async move {
+            let environment = turn_context
+                .environments
+                .primary()
+                .expect("primary environment")
+                .selection();
             session
-                .request_permissions(
+                .request_permissions_for_environment(
                     &turn_context,
                     "perm-call-cancelled".to_string(),
                     RequestPermissionsArgs {
+                        environment_id: None,
                         reason: Some("need network".to_string()),
                         permissions: requested_permissions,
                     },
+                    environment,
                     cancellation_token,
                 )
                 .await
@@ -230,11 +264,16 @@ async fn request_permissions_guardian_review_stops_when_cancelled() {
         .expect("request_permissions should stop when cancelled")
         .expect("request_permissions task should not panic");
     assert_eq!(response, None);
-    assert_eq!(session.granted_turn_permissions().await, None);
+    assert_eq!(
+        session
+            .granted_turn_permissions(codex_exec_server::LOCAL_ENVIRONMENT_ID)
+            .await,
+        None
+    );
 }
 
 #[tokio::test]
-async fn guardian_allows_shell_additional_permissions_requests_past_policy_validation() {
+async fn guardian_allows_shell_command_additional_permissions_requests_past_policy_validation() {
     let server = start_mock_server().await;
     let _request_log = mount_sse_once(
         &server,
@@ -256,21 +295,21 @@ async fn guardian_allows_shell_additional_permissions_requests_past_policy_valid
     .await;
 
     let (mut session, mut turn_context_raw) = make_session_and_context().await;
-    turn_context_raw.codex_linux_sandbox_exe = codex_linux_sandbox_exe_or_skip!();
     turn_context_raw
         .approval_policy
         .set(AskForApproval::OnRequest)
         .expect("test setup should allow updating approval policy");
-    turn_context_raw
-        .features
-        .enable(Feature::GuardianApproval)
-        .expect("test setup should allow enabling guardian approvals");
     session
         .features
         .enable(Feature::ExecPermissionApprovals)
         .expect("test setup should allow enabling request permissions");
     turn_context_raw.permission_profile = codex_protocol::models::PermissionProfile::Disabled;
     let mut config = (*turn_context_raw.config).clone();
+    config.codex_linux_sandbox_exe = codex_linux_sandbox_exe_or_skip!();
+    config
+        .features
+        .enable(Feature::GuardianApproval)
+        .expect("test setup should allow enabling guardian approvals");
     config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
     let config = Arc::new(config);
     let models_manager = models_manager_with_provider(
@@ -288,8 +327,11 @@ async fn guardian_allows_shell_additional_permissions_requests_past_policy_valid
     let turn_context = Arc::new(turn_context_raw);
     let timeout_ms: u64 = if cfg!(windows) { 2_500 } else { 1_000 };
 
-    let handler = ExecCommandHandler::default();
-
+    let handler = crate::tools::handlers::ShellCommandHandler::from(
+        codex_tools::ShellCommandBackendConfig::Classic,
+    );
+    #[allow(deprecated)]
+    let workdir = Some(turn_context.cwd.to_string_lossy().to_string());
     let resp = handler
         .handle(ToolInvocation {
             session: Arc::clone(&session),
@@ -297,15 +339,16 @@ async fn guardian_allows_shell_additional_permissions_requests_past_policy_valid
             cancellation_token: CancellationToken::new(),
             tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
             call_id: "test-call".to_string(),
-            tool_name: codex_tools::ToolName::plain("exec_command"),
+            tool_name: codex_tools::ToolName::plain("shell_command"),
             source: crate::tools::context::ToolCallSource::Direct,
             pre_tool_use_approved: false,
             pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
-                    "cmd": "echo hi",
-                    "workdir": turn_context.cwd.to_string_lossy().to_string(),
-                    "timeout_ms": timeout_ms,
+                    "command": "echo hi",
+                    "login": false,
+                    "workdir": workdir,
+                    "timeout_ms": expiration_ms,
                     "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
                     "additional_permissions": PermissionProfile {
                         network: Some(NetworkPermissions {
@@ -313,20 +356,19 @@ async fn guardian_allows_shell_additional_permissions_requests_past_policy_valid
                         }),
                         file_system: None,
                     },
-                    "justification": "test",
+                    "justification": Some("test"),
                 })
                 .to_string(),
             },
         })
         .await;
 
-    let output = resp.expect("expected Ok result");
-    assert_eq!(output.exit_code, Some(0));
-    assert!(exec_output_text(&output).contains("hi"));
+    let output = expect_text_output(&resp.expect("expected Ok result"));
+    assert!(output.contains("hi"));
 }
 
 #[tokio::test]
-async fn strict_auto_review_turn_grant_forces_guardian_for_shell_policy_skip() {
+async fn strict_auto_review_turn_grant_forces_guardian_for_shell_command_policy_skip() {
     let server = start_mock_server().await;
     let guardian_request_log = mount_sse_once(
         &server,
@@ -363,6 +405,7 @@ async fn strict_auto_review_turn_grant_forces_guardian_for_shell_policy_skip() {
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: true,
             },
+            codex_exec_server::LOCAL_ENVIRONMENT_ID,
             Some(&originating_turn_state),
         )
         .await;
@@ -390,23 +433,27 @@ async fn strict_auto_review_turn_grant_forces_guardian_for_shell_policy_skip() {
     let session = Arc::new(session);
     let turn_context = Arc::new(turn_context_raw);
 
-    let handler = ExecCommandHandler::default();
-
+    let handler = crate::tools::handlers::ShellCommandHandler::from(
+        codex_tools::ShellCommandBackendConfig::Classic,
+    );
+    #[allow(deprecated)]
+    let workdir = Some(turn_context.cwd.to_string_lossy().to_string());
     let resp = handler
         .handle(ToolInvocation {
             session: Arc::clone(&session),
             turn: Arc::clone(&turn_context),
             cancellation_token: CancellationToken::new(),
             tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
-            call_id: "strict-shell-call".to_string(),
-            tool_name: codex_tools::ToolName::plain("exec_command"),
+            call_id: "strict-shell-command-call".to_string(),
+            tool_name: codex_tools::ToolName::plain("shell_command"),
             source: ToolCallSource::Direct,
             pre_tool_use_approved: false,
             pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
-                    "cmd": "echo hi",
-                    "workdir": turn_context.cwd.to_string_lossy().to_string(),
+                    "command": "echo hi",
+                    "login": false,
+                    "workdir": workdir,
                     "timeout_ms": 1_000_u64,
                 })
                 .to_string(),
@@ -427,7 +474,7 @@ async fn guardian_allows_unified_exec_additional_permissions_requests_past_polic
         .approval_policy
         .set(AskForApproval::OnRequest)
         .expect("test setup should allow updating approval policy");
-    turn_context_raw
+    Arc::make_mut(&mut turn_context_raw.config)
         .features
         .enable(Feature::GuardianApproval)
         .expect("test setup should allow enabling guardian approvals");
@@ -497,6 +544,7 @@ async fn process_compacted_history_preserves_separate_guardian_developer_message
                     text: "stale developer message".to_string(),
                 }],
                 phase: None,
+                metadata: None,
             },
             ResponseItem::Message {
                 id: None,
@@ -505,6 +553,7 @@ async fn process_compacted_history_preserves_separate_guardian_developer_message
                     text: "summary".to_string(),
                 }],
                 phase: None,
+                metadata: None,
             },
         ],
         InitialContextInjection::BeforeLastUserMessage,
@@ -536,7 +585,7 @@ async fn process_compacted_history_preserves_separate_guardian_developer_message
     clippy::await_holding_invalid_type,
     reason = "test mutates active turn state directly to seed granted permissions"
 )]
-async fn exec_command_allows_sticky_turn_permissions_without_inline_request_permissions_feature() {
+async fn shell_command_allows_sticky_turn_permissions_without_inline_request_permissions_feature() {
     let (mut session, turn_context_raw) = make_session_and_context().await;
     session
         .features
@@ -547,19 +596,25 @@ async fn exec_command_allows_sticky_turn_permissions_without_inline_request_perm
         let mut active_turn = session.active_turn.lock().await;
         let active_turn = active_turn.as_mut().expect("active turn");
         let mut turn_state = active_turn.turn_state.lock().await;
-        turn_state.record_granted_permissions(PermissionProfile {
-            network: Some(NetworkPermissions {
-                enabled: Some(true),
-            }),
-            ..Default::default()
-        });
+        turn_state.record_granted_permissions(
+            codex_exec_server::LOCAL_ENVIRONMENT_ID,
+            PermissionProfile {
+                network: Some(NetworkPermissions {
+                    enabled: Some(true),
+                }),
+                ..Default::default()
+            },
+        );
     }
 
     let session = Arc::new(session);
     let turn_context = Arc::new(turn_context_raw);
 
-    let handler = ExecCommandHandler::default();
-
+    let handler = crate::tools::handlers::ShellCommandHandler::from(
+        codex_tools::ShellCommandBackendConfig::Classic,
+    );
+    #[allow(deprecated)]
+    let workdir = Some(turn_context.cwd.to_string_lossy().to_string());
     let resp = handler
         .handle(ToolInvocation {
             session: Arc::clone(&session),
@@ -567,15 +622,16 @@ async fn exec_command_allows_sticky_turn_permissions_without_inline_request_perm
             cancellation_token: CancellationToken::new(),
             tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
             call_id: "sticky-turn-grant".to_string(),
-            tool_name: codex_tools::ToolName::plain("exec_command"),
+            tool_name: codex_tools::ToolName::plain("shell_command"),
             source: crate::tools::context::ToolCallSource::Direct,
             pre_tool_use_approved: false,
             pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
-                    "cmd": "echo hi",
+                    "command": "echo hi",
+                    "login": false,
                     "timeout_ms": 1_000_u64,
-                    "workdir": turn_context.cwd.to_string_lossy().to_string(),
+                    "workdir": workdir,
                 })
                 .to_string(),
             },
@@ -584,8 +640,8 @@ async fn exec_command_allows_sticky_turn_permissions_without_inline_request_perm
 
     match resp {
         Ok(output) => {
-            assert_eq!(output.exit_code, Some(0));
-            assert!(exec_output_text(&output).contains("hi"));
+            let output = expect_text_output(&output);
+            assert!(output.contains("hi"));
         }
         Err(FunctionCallError::RespondToModel(output)) => {
             assert!(
@@ -649,7 +705,7 @@ async fn guardian_subagent_does_not_inherit_parent_exec_policy_rules() {
         config.model_provider.clone(),
     );
     let plugins_manager = Arc::new(PluginsManager::new(config.codex_home.to_path_buf()));
-    let skills_manager = Arc::new(SkillsManager::new(
+    let skills_service = Arc::new(SkillsService::new(
         config.codex_home.clone(),
         /*bundled_skills_enabled*/ true,
     ));
@@ -661,11 +717,12 @@ async fn guardian_subagent_does_not_inherit_parent_exec_policy_rules() {
 
     let CodexSpawnOk { codex, .. } = Codex::spawn(CodexSpawnArgs {
         config,
+        user_instructions: Default::default(),
         installation_id: "11111111-1111-4111-8111-111111111111".to_string(),
         auth_manager,
         models_manager,
         environment_manager: Arc::new(EnvironmentManager::default_for_tests()),
-        skills_manager,
+        skills_service,
         plugins_manager,
         mcp_manager,
         extensions: codex_extension_api::empty_extension_registry(),
@@ -673,22 +730,25 @@ async fn guardian_subagent_does_not_inherit_parent_exec_policy_rules() {
         session_source: SessionSource::SubAgent(SubAgentSource::Other(
             GUARDIAN_REVIEWER_NAME.to_string(),
         )),
+        forked_from_thread_id: None,
+        parent_thread_id: None,
         thread_source: None,
         agent_control: AgentControl::default(),
         dynamic_tools: Vec::new(),
-        persist_extended_history: false,
         metrics_service_name: None,
-        inherited_shell_snapshot: None,
+        inherited_environments: None,
         inherited_exec_policy: Some(Arc::new(parent_exec_policy)),
         parent_rollout_thread_trace: crate::rollout_trace::ThreadTraceContext::disabled(),
         user_shell_override: None,
         parent_trace: None,
-        environment_selections: ResolvedTurnEnvironments {
-            turn_environments: Vec::new(),
-        },
+        environment_selections: Vec::new(),
+        thread_extension_init: codex_extension_api::ExtensionDataInit::default(),
+        supports_openai_form_elicitation: false,
         analytics_events_client: None,
         thread_store,
         attestation_provider: None,
+        external_time_provider: None,
+        inherited_multi_agent_version: None,
     })
     .await
     .expect("spawn guardian subagent");
@@ -708,6 +768,5 @@ async fn guardian_subagent_does_not_inherit_parent_exec_policy_rules() {
             }],
         }
     );
-
     drop(codex);
 }

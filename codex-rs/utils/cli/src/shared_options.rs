@@ -2,9 +2,10 @@
 
 use crate::SandboxModeCliArg;
 use clap::Args;
+use codex_protocol::config_types::ProfileV2Name;
 use std::path::PathBuf;
 
-#[derive(Args, Debug, Default)]
+#[derive(Args, Clone, Debug, Default)]
 pub struct SharedCliOptions {
     /// Optional image(s) to attach to the initial prompt.
     #[arg(
@@ -29,9 +30,9 @@ pub struct SharedCliOptions {
     #[arg(long = "local-provider")]
     pub oss_provider: Option<String>,
 
-    /// Configuration profile from config.toml to specify default options.
+    /// Layer $CODEX_HOME/<name>.config.toml on top of the base user config.
     #[arg(long = "profile", short = 'p')]
-    pub config_profile: Option<String>,
+    pub config_profile_v2: Option<ProfileV2Name>,
 
     /// Route shell/exec approval prompts through an MCP tool (`mcp__server__tool`).
     #[arg(long = "permission-prompt-tool", value_name = "mcp__server__tool")]
@@ -50,6 +51,11 @@ pub struct SharedCliOptions {
         default_value_t = false
     )]
     pub dangerously_bypass_approvals_and_sandbox: bool,
+
+    /// Run enabled hooks without requiring persisted hook trust for this invocation.
+    /// DANGEROUS. Intended only for automation that already vets hook sources.
+    #[arg(long = "dangerously-bypass-hook-trust", default_value_t = false)]
+    pub bypass_hook_trust: bool,
 
     /// Tell the agent to use the specified directory as its working root.
     #[clap(long = "cd", short = 'C', value_name = "DIR")]
@@ -73,10 +79,10 @@ impl SharedCliOptions {
             model,
             oss,
             oss_provider,
-            config_profile,
-            permission_prompt_tool,
+            config_profile_v2,
             sandbox_mode,
             dangerously_bypass_approvals_and_sandbox,
+            bypass_hook_trust,
             cwd,
             worktree,
             add_dir,
@@ -86,10 +92,10 @@ impl SharedCliOptions {
             model: root_model,
             oss: root_oss,
             oss_provider: root_oss_provider,
-            config_profile: root_config_profile,
-            permission_prompt_tool: root_permission_prompt_tool,
+            config_profile_v2: root_config_profile_v2,
             sandbox_mode: root_sandbox_mode,
             dangerously_bypass_approvals_and_sandbox: root_dangerously_bypass_approvals_and_sandbox,
+            bypass_hook_trust: root_bypass_hook_trust,
             cwd: root_cwd,
             worktree: root_worktree,
             add_dir: root_add_dir,
@@ -104,8 +110,8 @@ impl SharedCliOptions {
         if oss_provider.is_none() {
             oss_provider.clone_from(root_oss_provider);
         }
-        if config_profile.is_none() {
-            config_profile.clone_from(root_config_profile);
+        if config_profile_v2.is_none() {
+            config_profile_v2.clone_from(root_config_profile_v2);
         }
         if permission_prompt_tool.is_none() {
             permission_prompt_tool.clone_from(root_permission_prompt_tool);
@@ -116,6 +122,9 @@ impl SharedCliOptions {
         if !self_selected_sandbox_mode {
             *dangerously_bypass_approvals_and_sandbox =
                 *root_dangerously_bypass_approvals_and_sandbox;
+        }
+        if !*bypass_hook_trust {
+            *bypass_hook_trust = *root_bypass_hook_trust;
         }
         if cwd.is_none() {
             cwd.clone_from(root_cwd);
@@ -143,10 +152,10 @@ impl SharedCliOptions {
             model,
             oss,
             oss_provider,
-            config_profile,
-            permission_prompt_tool,
+            config_profile_v2,
             sandbox_mode,
             dangerously_bypass_approvals_and_sandbox,
+            bypass_hook_trust,
             cwd,
             worktree,
             add_dir,
@@ -161,8 +170,8 @@ impl SharedCliOptions {
         if let Some(oss_provider) = oss_provider {
             self.oss_provider = Some(oss_provider);
         }
-        if let Some(config_profile) = config_profile {
-            self.config_profile = Some(config_profile);
+        if let Some(config_profile_v2) = config_profile_v2 {
+            self.config_profile_v2 = Some(config_profile_v2);
         }
         if let Some(permission_prompt_tool) = permission_prompt_tool {
             self.permission_prompt_tool = Some(permission_prompt_tool);
@@ -171,6 +180,9 @@ impl SharedCliOptions {
             self.sandbox_mode = sandbox_mode;
             self.dangerously_bypass_approvals_and_sandbox =
                 dangerously_bypass_approvals_and_sandbox;
+        }
+        if bypass_hook_trust {
+            self.bypass_hook_trust = true;
         }
         if let Some(cwd) = cwd {
             self.cwd = Some(cwd);
