@@ -18,7 +18,6 @@ use crate::engine::dispatcher;
 use crate::engine::output_parser;
 use crate::schema::NullableString;
 use crate::schema::StopCommandInput;
-use crate::schema::SubagentStopCommandInput;
 
 #[derive(Debug, Clone)]
 pub struct StopRequest {
@@ -30,36 +29,9 @@ pub struct StopRequest {
     pub permission_mode: String,
     pub stop_hook_active: bool,
     pub last_assistant_message: Option<String>,
-    pub target: StopHookTarget,
 }
 
-#[derive(Debug, Clone)]
-pub enum StopHookTarget {
-    Stop,
-    SubagentStop {
-        agent_id: String,
-        agent_type: String,
-        agent_transcript_path: Option<PathBuf>,
-    },
-}
-
-impl StopHookTarget {
-    fn event_name(&self) -> HookEventName {
-        match self {
-            Self::Stop => HookEventName::Stop,
-            Self::SubagentStop { .. } => HookEventName::SubagentStop,
-        }
-    }
-
-    fn matcher_input(&self) -> Option<&str> {
-        match self {
-            Self::Stop => None,
-            Self::SubagentStop { agent_type, .. } => Some(agent_type.as_str()),
-        }
-    }
-}
-
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct StopOutcome {
     pub hook_events: Vec<HookCompletedEvent>,
     pub should_stop: bool,
@@ -82,16 +54,12 @@ struct StopHandlerData {
 
 pub(crate) fn preview(
     handlers: &[ConfiguredHandler],
-    request: &StopRequest,
+    _request: &StopRequest,
 ) -> Vec<HookRunSummary> {
-    dispatcher::select_handlers(
-        handlers,
-        request.target.event_name(),
-        request.target.matcher_input(),
-    )
-    .into_iter()
-    .map(|handler| dispatcher::running_summary(&handler))
-    .collect()
+    dispatcher::select_handlers(handlers, HookEventName::Stop, /*matcher_input*/ None)
+        .into_iter()
+        .map(|handler| dispatcher::running_summary(&handler))
+        .collect()
 }
 
 pub(crate) async fn run(
@@ -99,11 +67,8 @@ pub(crate) async fn run(
     shell: &CommandShell,
     request: StopRequest,
 ) -> StopOutcome {
-    let matched = dispatcher::select_handlers(
-        handlers,
-        request.target.event_name(),
-        request.target.matcher_input(),
-    );
+    let matched =
+        dispatcher::select_handlers(handlers, HookEventName::Stop, /*matcher_input*/ None);
     if matched.is_empty() {
         return StopOutcome {
             hook_events: Vec::new(),
@@ -116,67 +81,24 @@ pub(crate) async fn run(
         };
     }
 
-    let input_json = match request.target {
-        StopHookTarget::Stop => {
-            let input = StopCommandInput {
-                session_id: request.session_id.to_string(),
-                turn_id: request.turn_id.clone(),
-                transcript_path: NullableString::from_path(request.transcript_path.clone()),
-                cwd: request.cwd.display().to_string(),
-                hook_event_name: "Stop".to_string(),
-                model: request.model.clone(),
-                permission_mode: request.permission_mode.clone(),
-                stop_hook_active: request.stop_hook_active,
-                last_assistant_message: NullableString::from_string(
-                    request.last_assistant_message.clone(),
-                ),
-            };
-            match serde_json::to_string(&input) {
-                Ok(input_json) => input_json,
-                Err(error) => {
-                    return serialization_failure_outcome(
-                        common::serialization_failure_hook_events(
-                            matched,
-                            Some(request.turn_id),
-                            format!("failed to serialize stop hook input: {error}"),
-                        ),
-                    );
-                }
-            }
-        }
-        StopHookTarget::SubagentStop {
-            agent_id,
-            agent_type,
-            agent_transcript_path,
-        } => {
-            let input = SubagentStopCommandInput {
-                session_id: request.session_id.to_string(),
-                turn_id: request.turn_id.clone(),
-                transcript_path: NullableString::from_path(request.transcript_path.clone()),
-                agent_transcript_path: NullableString::from_path(agent_transcript_path),
-                cwd: request.cwd.display().to_string(),
-                hook_event_name: "SubagentStop".to_string(),
-                model: request.model.clone(),
-                permission_mode: request.permission_mode.clone(),
-                stop_hook_active: request.stop_hook_active,
-                agent_id,
-                agent_type,
-                last_assistant_message: NullableString::from_string(
-                    request.last_assistant_message.clone(),
-                ),
-            };
-            match serde_json::to_string(&input) {
-                Ok(input_json) => input_json,
-                Err(error) => {
-                    return serialization_failure_outcome(
-                        common::serialization_failure_hook_events(
-                            matched,
-                            Some(request.turn_id),
-                            format!("failed to serialize subagent stop hook input: {error}"),
-                        ),
-                    );
-                }
-            }
+    let input_json = match serde_json::to_string(&StopCommandInput {
+        session_id: request.session_id.to_string(),
+        turn_id: request.turn_id.clone(),
+        transcript_path: NullableString::from_path(request.transcript_path.clone()),
+        cwd: request.cwd.display().to_string(),
+        hook_event_name: "Stop".to_string(),
+        model: request.model.clone(),
+        permission_mode: request.permission_mode.clone(),
+        stop_hook_active: request.stop_hook_active,
+        last_assistant_message: NullableString::from_string(request.last_assistant_message.clone()),
+    }) {
+        Ok(input_json) => input_json,
+        Err(error) => {
+            return serialization_failure_outcome(common::serialization_failure_hook_events(
+                matched,
+                Some(request.turn_id),
+                format!("failed to serialize stop hook input: {error}"),
+            ));
         }
     };
 
@@ -216,12 +138,6 @@ fn parse_completed(
     let mut block_reason = None;
     let mut additional_context = None;
     let mut continuation_prompt = None;
-    let hook_event_name = match handler.event_name {
-        HookEventName::Stop | HookEventName::SubagentStop => handler.event_name,
-        event_name => {
-            panic!("expected stop hook event, got {event_name:?}");
-        }
-    };
 
     match run_result.error.as_deref() {
         Some(error) => {
@@ -276,12 +192,9 @@ fn parse_completed(
                             status = HookRunStatus::Failed;
                             entries.push(HookOutputEntry {
                                 kind: HookOutputEntryKind::Error,
-                                text: match hook_event_name {
-                                    HookEventName::Stop => "Stop hook returned decision:block without a non-empty reason",
-                                    HookEventName::SubagentStop => "SubagentStop hook returned decision:block without a non-empty reason",
-                                    _ => unreachable!("validated stop hook event"),
-                                }
-                                .to_string(),
+                                text:
+                                    "Stop hook returned decision:block without a non-empty reason"
+                                        .to_string(),
                             });
                         }
                     }
@@ -289,14 +202,7 @@ fn parse_completed(
                     status = HookRunStatus::Failed;
                     entries.push(HookOutputEntry {
                         kind: HookOutputEntryKind::Error,
-                        text: match hook_event_name {
-                            HookEventName::Stop => "hook returned invalid stop hook JSON output",
-                            HookEventName::SubagentStop => {
-                                "hook returned invalid subagent stop hook JSON output"
-                            }
-                            _ => unreachable!("validated stop hook event"),
-                        }
-                        .to_string(),
+                        text: "hook returned invalid stop hook JSON output".to_string(),
                     });
                 }
             }
@@ -314,16 +220,9 @@ fn parse_completed(
                     status = HookRunStatus::Failed;
                     entries.push(HookOutputEntry {
                         kind: HookOutputEntryKind::Error,
-                        text: match hook_event_name {
-                            HookEventName::Stop => {
-                                "Stop hook exited with code 2 but did not write a continuation prompt to stderr"
-                            }
-                            HookEventName::SubagentStop => {
-                                "SubagentStop hook exited with code 2 but did not write a continuation prompt to stderr"
-                            }
-                            _ => unreachable!("validated stop hook event"),
-                        }
-                        .to_string(),
+                        text:
+                            "Stop hook exited with code 2 but did not write a continuation prompt to stderr"
+                                .to_string(),
                     });
                 }
             }

@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -22,6 +20,7 @@ use codex_plugin::PluginHookSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::HashMap;
 
 use super::ConfiguredHandler;
 use super::HookListEntry;
@@ -43,46 +42,21 @@ struct HookHandlerSource<'a> {
     key_source: String,
     source: HookSource,
     is_managed: bool,
-    bypass_hook_trust: bool,
     hook_states: &'a HashMap<String, HookStateToml>,
     env: HashMap<String, String>,
     plugin_id: Option<String>,
-}
-
-#[derive(Clone, Copy)]
-struct HookDiscoveryPolicy {
-    allow_managed_hooks_only: bool,
-    bypass_hook_trust: bool,
-}
-
-impl HookDiscoveryPolicy {
-    fn allows(self, source: &HookHandlerSource<'_>) -> bool {
-        !self.allow_managed_hooks_only || source.is_managed
-    }
 }
 
 pub(crate) fn discover_handlers(
     config_layer_stack: Option<&ConfigLayerStack>,
     plugin_hook_sources: Vec<PluginHookSource>,
     plugin_hook_load_warnings: Vec<String>,
-    bypass_hook_trust: bool,
 ) -> DiscoveryResult {
     let mut handlers = Vec::new();
     let mut hook_entries = Vec::new();
     let mut warnings = plugin_hook_load_warnings;
     let mut display_order = 0_i64;
-    let mut visited_json_hook_folders = HashSet::new();
     let hook_states = hook_states_from_stack(config_layer_stack);
-    let policy = HookDiscoveryPolicy {
-        allow_managed_hooks_only: config_layer_stack.is_some_and(|config_layer_stack| {
-            config_layer_stack
-                .requirements()
-                .allow_managed_hooks_only
-                .as_ref()
-                .is_some_and(|requirement| requirement.value)
-        }),
-        bypass_hook_trust,
-    };
 
     if let Some(config_layer_stack) = config_layer_stack {
         append_managed_requirement_handlers(
@@ -92,7 +66,6 @@ pub(crate) fn discover_handlers(
             &mut display_order,
             config_layer_stack,
             &hook_states,
-            policy,
         );
 
         for layer in config_layer_stack.get_layers(
@@ -100,26 +73,7 @@ pub(crate) fn discover_handlers(
             /*include_disabled*/ false,
         ) {
             let (hook_source, is_managed) = hook_metadata_for_config_layer_source(&layer.name);
-            let policy_path = config_toml_source_path(layer);
-            let policy_source = HookHandlerSource {
-                path: &policy_path,
-                key_source: policy_path.display().to_string(),
-                source: hook_source,
-                is_managed,
-                bypass_hook_trust: false,
-                hook_states: &hook_states,
-                env: HashMap::new(),
-                plugin_id: None,
-            };
-            if !policy.allows(&policy_source) {
-                continue;
-            }
-            let json_hooks = match layer.hooks_config_folder() {
-                Some(config_folder) if visited_json_hook_folders.insert(config_folder.clone()) => {
-                    load_hooks_json(Some(config_folder.as_path()), &mut warnings)
-                }
-                _ => None,
-            };
+            let json_hooks = load_hooks_json(layer.config_folder().as_deref(), &mut warnings);
             let toml_hooks = load_toml_hooks_from_layer(layer, &mut warnings);
 
             if let (Some((json_source_path, json_events)), Some((toml_source_path, toml_events))) =
@@ -145,13 +99,11 @@ pub(crate) fn discover_handlers(
                         key_source: source_path.display().to_string(),
                         source: hook_source,
                         is_managed,
-                        bypass_hook_trust: policy.bypass_hook_trust,
                         hook_states: &hook_states,
                         env: HashMap::new(),
                         plugin_id: None,
                     },
                     hook_events,
-                    policy,
                 );
             }
         }
@@ -164,7 +116,6 @@ pub(crate) fn discover_handlers(
         &mut display_order,
         plugin_hook_sources,
         &hook_states,
-        policy,
     );
 
     DiscoveryResult {
@@ -181,12 +132,15 @@ fn append_managed_requirement_handlers(
     display_order: &mut i64,
     config_layer_stack: &ConfigLayerStack,
     hook_states: &HashMap<String, HookStateToml>,
-    policy: HookDiscoveryPolicy,
 ) {
     let Some(managed_hooks) = config_layer_stack.requirements().managed_hooks.as_ref() else {
         return;
     };
-    let source_path = managed_hooks_source_path(managed_hooks.get(), managed_hooks.source.as_ref());
+    let Some(source_path) =
+        managed_hooks_source_path(managed_hooks.get(), managed_hooks.source.as_ref(), warnings)
+    else {
+        return;
+    };
     append_hook_events(
         handlers,
         hook_entries,
@@ -197,13 +151,11 @@ fn append_managed_requirement_handlers(
             key_source: source_path.display().to_string(),
             source: hook_source_for_requirement_source(managed_hooks.source.as_ref()),
             is_managed: true,
-            bypass_hook_trust: false,
             hook_states,
             env: HashMap::new(),
             plugin_id: None,
         },
         managed_hooks.get().hooks.clone(),
-        policy,
     );
 }
 
@@ -214,7 +166,6 @@ fn append_plugin_hook_sources(
     display_order: &mut i64,
     plugin_hook_sources: Vec<PluginHookSource>,
     hook_states: &HashMap<String, HookStateToml>,
-    policy: HookDiscoveryPolicy,
 ) {
     for source in plugin_hook_sources {
         let PluginHookSource {
@@ -248,13 +199,11 @@ fn append_plugin_hook_sources(
                 ),
                 source: HookSource::Plugin,
                 is_managed: false,
-                bypass_hook_trust: policy.bypass_hook_trust,
                 hook_states,
                 env,
                 plugin_id: Some(plugin_id),
             },
             hooks,
-            policy,
         );
     }
 }
@@ -262,42 +211,45 @@ fn append_plugin_hook_sources(
 fn managed_hooks_source_path(
     managed_hooks: &ManagedHooksRequirementsToml,
     requirement_source: Option<&RequirementSource>,
-) -> AbsolutePathBuf {
-    if let Some(source_path) = managed_hooks.managed_dir_for_current_platform()
-        && source_path.is_absolute()
-        && let Ok(source_path) = AbsolutePathBuf::from_absolute_path(source_path)
-    {
-        return source_path;
-    }
+    warnings: &mut Vec<String>,
+) -> Option<AbsolutePathBuf> {
+    let source = requirement_source
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "managed requirements".to_string());
+    let Some(source_path) = managed_hooks.managed_dir_for_current_platform() else {
+        warnings.push(format!(
+            "skipping managed hooks from {source}: no managed hook directory is configured for this platform"
+        ));
+        return None;
+    };
 
-    fallback_managed_hooks_source_path(requirement_source)
-}
-
-fn fallback_managed_hooks_source_path(
-    requirement_source: Option<&RequirementSource>,
-) -> AbsolutePathBuf {
-    match requirement_source {
-        Some(RequirementSource::SystemRequirementsToml { file })
-        | Some(RequirementSource::LegacyManagedConfigTomlFromFile { file }) => file.clone(),
-        Some(RequirementSource::MdmManagedPreferences { domain, key }) => {
-            synthetic_layer_path(&format!("<mdm:{domain}:{key}>/requirements.toml"))
-        }
-        Some(RequirementSource::Composite { .. }) => {
-            synthetic_layer_path("<requirements-composition>/requirements.toml")
-        }
-        Some(RequirementSource::EnterpriseManaged { id, name }) => {
-            let name = escape_xml_text(name);
-            let id = escape_xml_text(id);
-            synthetic_layer_path(&format!(
-                "<enterprise-managed:{name}:{id}>/requirements.toml"
-            ))
-        }
-        Some(RequirementSource::LegacyManagedConfigTomlFromMdm) => {
-            synthetic_layer_path("<legacy-managed-config.toml-mdm>/managed_config.toml")
-        }
-        Some(RequirementSource::Unknown) | None => {
-            synthetic_layer_path("<managed-requirements>/requirements.toml")
-        }
+    if !source_path.is_absolute() {
+        warnings.push(format!(
+            "skipping managed hooks from {source}: managed hook directory {} is not absolute",
+            source_path.display()
+        ));
+        None
+    } else if !source_path.exists() {
+        warnings.push(format!(
+            "skipping managed hooks from {source}: managed hook directory {} does not exist",
+            source_path.display()
+        ));
+        None
+    } else if !source_path.is_dir() {
+        warnings.push(format!(
+            "skipping managed hooks from {source}: managed hook directory {} is not a directory",
+            source_path.display()
+        ));
+        None
+    } else {
+        AbsolutePathBuf::from_absolute_path(source_path)
+            .inspect_err(|err| {
+                warnings.push(format!(
+                    "skipping managed hooks from {source}: could not normalize managed hook directory {}: {err}",
+                    source_path.display()
+                ));
+            })
+            .ok()
     }
 }
 
@@ -367,18 +319,12 @@ fn load_toml_hooks_from_layer(
 fn config_toml_source_path(layer: &ConfigLayerEntry) -> AbsolutePathBuf {
     match &layer.name {
         ConfigLayerSource::System { file }
-        | ConfigLayerSource::User { file, .. }
+        | ConfigLayerSource::User { file }
         | ConfigLayerSource::LegacyManagedConfigTomlFromFile { file } => file.clone(),
-        ConfigLayerSource::Project { dot_codex_folder } => layer
-            .hooks_config_folder()
-            .unwrap_or_else(|| dot_codex_folder.clone())
-            .join(CONFIG_TOML_FILE),
+        ConfigLayerSource::Project { dot_codex_folder } => dot_codex_folder.join(CONFIG_TOML_FILE),
         ConfigLayerSource::Mdm { domain, key } => {
             synthetic_layer_path(&format!("<mdm:{domain}:{key}>/{CONFIG_TOML_FILE}"))
         }
-        ConfigLayerSource::EnterpriseManaged { id, name } => synthetic_layer_path(&format!(
-            "<enterprise-managed:{name}:{id}>/{CONFIG_TOML_FILE}"
-        )),
         ConfigLayerSource::LegacyManagedConfigTomlFromMdm => {
             synthetic_layer_path("<legacy-managed-config.toml-mdm>/managed_config.toml")
         }
@@ -398,21 +344,6 @@ fn synthetic_layer_path(path: &str) -> AbsolutePathBuf {
     }
 }
 
-fn escape_xml_text(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&apos;"),
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
-}
-
 fn append_hook_events(
     handlers: &mut Vec<ConfiguredHandler>,
     hook_entries: &mut Vec<HookListEntry>,
@@ -420,12 +351,7 @@ fn append_hook_events(
     display_order: &mut i64,
     source: HookHandlerSource<'_>,
     hook_events: HookEventsToml,
-    policy: HookDiscoveryPolicy,
 ) {
-    if !policy.allows(&source) {
-        return;
-    }
-
     for (event_name, groups) in hook_events.into_matcher_groups() {
         append_matcher_groups(
             handlers,
@@ -527,11 +453,10 @@ fn append_matcher_groups(
                         trust_status,
                     });
                     if enabled
-                        && (source.bypass_hook_trust
-                            || matches!(
-                                trust_status,
-                                HookTrustStatus::Managed | HookTrustStatus::Trusted
-                            ))
+                        && matches!(
+                            trust_status,
+                            HookTrustStatus::Managed | HookTrustStatus::Trusted
+                        )
                     {
                         handlers.push(ConfiguredHandler {
                             event_name,
@@ -631,7 +556,6 @@ fn hook_metadata_for_config_layer_source(source: &ConfigLayerSource) -> (HookSou
         ConfigLayerSource::User { .. } => (HookSource::User, false),
         ConfigLayerSource::Project { .. } => (HookSource::Project, false),
         ConfigLayerSource::Mdm { .. } => (HookSource::Mdm, true),
-        ConfigLayerSource::EnterpriseManaged { .. } => (HookSource::CloudManagedConfig, true),
         ConfigLayerSource::SessionFlags => (HookSource::SessionFlags, false),
         ConfigLayerSource::LegacyManagedConfigTomlFromFile { .. } => {
             (HookSource::LegacyManagedConfigFile, true)
@@ -652,14 +576,7 @@ fn hook_source_for_requirement_source(source: Option<&RequirementSource>) -> Hoo
         Some(RequirementSource::LegacyManagedConfigTomlFromMdm) => {
             HookSource::LegacyManagedConfigMdm
         }
-        Some(RequirementSource::Composite { sources }) => {
-            // Requirements hook composition preserves contributing sources in
-            // priority order, but discovery only carries one source for the
-            // whole merged hooks field. Use the primary contributor as the best
-            // available coarse attribution.
-            hook_source_for_requirement_source(sources.first())
-        }
-        Some(RequirementSource::EnterpriseManaged { .. }) => HookSource::CloudRequirements,
+        Some(RequirementSource::CloudRequirements) => HookSource::CloudRequirements,
         Some(RequirementSource::Unknown) | None => HookSource::Unknown,
     }
 }
@@ -669,7 +586,6 @@ mod tests {
     use codex_config::ConfigLayerEntry;
     use codex_config::ConfigLayerSource;
     use codex_config::HookEventsToml;
-    use codex_config::RequirementSource;
     use codex_protocol::protocol::HookEventName;
     use codex_protocol::protocol::HookSource;
     use codex_utils_absolute_path::AbsolutePathBuf;
@@ -683,7 +599,6 @@ mod tests {
     use codex_config::HookStateToml;
     use codex_config::MatcherGroup;
     use codex_config::TomlValue;
-    use codex_protocol::protocol::HookTrustStatus;
 
     fn source_path() -> AbsolutePathBuf {
         test_path_buf("/tmp/hooks.json").abs()
@@ -702,63 +617,10 @@ mod tests {
             key_source: path.display().to_string(),
             source: hook_source(),
             is_managed: true,
-            bypass_hook_trust: false,
             hook_states,
             env: std::collections::HashMap::new(),
             plugin_id: None,
         }
-    }
-
-    fn unmanaged_hook_handler_source<'a>(
-        path: &'a AbsolutePathBuf,
-        hook_states: &'a std::collections::HashMap<String, HookStateToml>,
-        bypass_hook_trust: bool,
-    ) -> super::HookHandlerSource<'a> {
-        super::HookHandlerSource {
-            path,
-            key_source: path.display().to_string(),
-            source: HookSource::User,
-            is_managed: false,
-            bypass_hook_trust,
-            hook_states,
-            env: std::collections::HashMap::new(),
-            plugin_id: None,
-        }
-    }
-
-    #[test]
-    fn composite_requirement_hook_source_uses_primary_source() {
-        let source = RequirementSource::Composite {
-            sources: vec![
-                RequirementSource::SystemRequirementsToml {
-                    file: test_path_buf("/etc/codex/requirements.toml").abs(),
-                },
-                RequirementSource::EnterpriseManaged {
-                    id: "layer-1".to_string(),
-                    name: "Engineering".to_string(),
-                },
-            ],
-        };
-
-        assert_eq!(
-            super::hook_source_for_requirement_source(Some(&source)),
-            HookSource::System
-        );
-    }
-
-    #[test]
-    fn enterprise_managed_synthetic_path_escapes_display_fields() {
-        let source = RequirementSource::EnterpriseManaged {
-            id: "id<&>".to_string(),
-            name: "Name <Admin> & \"Ops\"".to_string(),
-        };
-
-        let source_path = super::fallback_managed_hooks_source_path(Some(&source));
-        let source_path = source_path.display().to_string();
-
-        assert!(source_path.contains("Name &lt;Admin&gt; &amp; &quot;Ops&quot;"));
-        assert!(source_path.contains("id&lt;&amp;&gt;"));
-        assert!(!source_path.contains("Name <Admin>"));
     }
 
     fn command_group(matcher: Option<&str>) -> MatcherGroup {
@@ -845,72 +707,6 @@ mod tests {
     }
 
     #[test]
-    fn bypass_hook_trust_allows_enabled_untrusted_handlers() {
-        let mut handlers = Vec::new();
-        let mut hook_entries = Vec::new();
-        let mut warnings = Vec::new();
-        let mut display_order = 0;
-        let source_path = source_path();
-        let hook_states = std::collections::HashMap::new();
-
-        append_matcher_groups(
-            &mut handlers,
-            &mut hook_entries,
-            &mut warnings,
-            &mut display_order,
-            &unmanaged_hook_handler_source(
-                &source_path,
-                &hook_states,
-                /*bypass_hook_trust*/ true,
-            ),
-            HookEventName::PreToolUse,
-            vec![command_group(Some("Bash"))],
-        );
-
-        assert_eq!(warnings, Vec::<String>::new());
-        assert_eq!(handlers.len(), 1);
-        assert_eq!(hook_entries.len(), 1);
-        assert_eq!(hook_entries[0].trust_status, HookTrustStatus::Untrusted);
-        assert_eq!(hook_entries[0].enabled, true);
-    }
-
-    #[test]
-    fn bypass_hook_trust_respects_disabled_handlers() {
-        let mut handlers = Vec::new();
-        let mut hook_entries = Vec::new();
-        let mut warnings = Vec::new();
-        let mut display_order = 0;
-        let source_path = source_path();
-        let hook_states = std::collections::HashMap::from([(
-            format!("{}:pre_tool_use:0:0", source_path.display()),
-            HookStateToml {
-                enabled: Some(false),
-                trusted_hash: None,
-            },
-        )]);
-
-        append_matcher_groups(
-            &mut handlers,
-            &mut hook_entries,
-            &mut warnings,
-            &mut display_order,
-            &unmanaged_hook_handler_source(
-                &source_path,
-                &hook_states,
-                /*bypass_hook_trust*/ true,
-            ),
-            HookEventName::PreToolUse,
-            vec![command_group(Some("Bash"))],
-        );
-
-        assert_eq!(warnings, Vec::<String>::new());
-        assert_eq!(handlers, Vec::<ConfiguredHandler>::new());
-        assert_eq!(hook_entries.len(), 1);
-        assert_eq!(hook_entries[0].trust_status, HookTrustStatus::Untrusted);
-        assert_eq!(hook_entries[0].enabled, false);
-    }
-
-    #[test]
     fn pre_tool_use_treats_star_matcher_as_match_all() {
         let mut handlers = Vec::new();
         let mut warnings = Vec::new();
@@ -962,7 +758,6 @@ mod tests {
         let layer = ConfigLayerEntry::new(
             ConfigLayerSource::User {
                 file: test_path_buf("/tmp/config.toml").abs(),
-                profile: None,
             },
             config_with_malformed_state_and_session_start_hook(),
         );
@@ -1070,7 +865,6 @@ mod tests {
         assert_eq!(
             super::hook_metadata_for_config_layer_source(&ConfigLayerSource::User {
                 file: config_file.clone(),
-                profile: None,
             }),
             (HookSource::User, false),
         );
@@ -1086,13 +880,6 @@ mod tests {
                 key: "config".to_string(),
             }),
             (HookSource::Mdm, true),
-        );
-        assert_eq!(
-            super::hook_metadata_for_config_layer_source(&ConfigLayerSource::EnterpriseManaged {
-                id: "cfg_123".to_string(),
-                name: "Base policy".to_string(),
-            }),
-            (HookSource::CloudManagedConfig, true),
         );
         assert_eq!(
             super::hook_metadata_for_config_layer_source(&ConfigLayerSource::SessionFlags),

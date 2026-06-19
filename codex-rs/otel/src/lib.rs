@@ -61,6 +61,15 @@ pub enum TelemetryAuthMode {
     Chatgpt,
 }
 
+impl std::fmt::Display for TelemetryAuthMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            TelemetryAuthMode::ApiKey => "apikey",
+            TelemetryAuthMode::Chatgpt => "chatgpt",
+        })
+    }
+}
+
 impl From<codex_app_server_protocol::AuthMode> for TelemetryAuthMode {
     fn from(mode: codex_app_server_protocol::AuthMode) -> Self {
         match mode {
