@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "tool-api",
     "analytics",
     "agent-graph-store",
     "agent-identity",
@@ -24,9 +25,6 @@ members = [
     "code-mode-protocol",
     "codex-home",
     "cloud-config",
-    "cloud-tasks",
-    "cloud-tasks-client",
-    "cloud-tasks-mock-client",
     "cli",
     "collaboration-mode-templates",
     "connectors",
@@ -62,8 +60,6 @@ members = [
     "linux-sandbox",
     "login",
     "codex-mcp",
-    "memories/mcp",
-    "mcp-server",
     "memories/read",
     "memories/write",
     "model-provider-info",
@@ -73,7 +69,6 @@ members = [
     "otel",
     "process-hardening",
     "protocol",
-    "realtime-webrtc",
     "prompts",
     "rollout",
     "rmcp-client",
@@ -133,6 +128,15 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+opentelemetry = "0.31.0"
+opentelemetry-appender-tracing = "0.31.0"
+opentelemetry-otlp = "0.31.0"
+opentelemetry-semantic-conventions = "0.31.0"
+opentelemetry_sdk = "0.31.0"
+tracing-opentelemetry = "0.32.0"
+codex-utils-readiness = { path = "utils/readiness" }
+env-flags = "0.1.1"
+codex-tool-api = { path = "tool-api" }
 # Internal
 app_test_support = { path = "app-server/tests/common" }
 codex-analytics = { path = "analytics" }
@@ -155,8 +159,6 @@ codex-client = { path = "codex-client" }
 codex-chatgpt = { path = "chatgpt" }
 codex-collaboration-mode-templates = { path = "collaboration-mode-templates" }
 codex-cloud-config = { path = "cloud-config" }
-codex-cloud-tasks-client = { path = "cloud-tasks-client" }
-codex-cloud-tasks-mock-client = { path = "cloud-tasks-mock-client" }
 codex-code-mode = { path = "code-mode" }
 codex-code-mode-protocol = { path = "code-mode-protocol" }
 codex-home = { path = "codex-home" }
@@ -197,7 +199,6 @@ codex-memories-read = { path = "memories/read" }
 codex-memories-write = { path = "memories/write" }
 codex-mcp = { path = "codex-mcp" }
 codex-mcp-extension = { path = "ext/mcp" }
-codex-mcp-server = { path = "mcp-server" }
 codex-model-provider-info = { path = "model-provider-info" }
 codex-models-manager = { path = "models-manager" }
 codex-network-proxy = { path = "network-proxy" }
@@ -208,7 +209,6 @@ codex-model-provider = { path = "model-provider" }
 codex-process-hardening = { path = "process-hardening" }
 codex-protocol = { path = "protocol" }
 codex-prompts = { path = "prompts" }
-codex-responses-api-proxy = { path = "responses-api-proxy" }
 codex-response-debug-context = { path = "response-debug-context" }
 codex-rmcp-client = { path = "rmcp-client" }
 codex-rollout = { path = "rollout" }

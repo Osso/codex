@@ -5,13 +5,20 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow = { workspace = true }
+codex-code-mode = { workspace = true }
 codex-extension-api = { workspace = true }
+codex-protocol = { workspace = true }
 codex-tool-api = { workspace = true }
 hostrun = { workspace = true }
+http = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
@@ -20,15 +27,3 @@ doctest = false
 
 [lints]
 workspace = true
-[dependencies]
-anyhow = { workspace = true }
-codex-code-mode = { workspace = true }
-codex-protocol = { workspace = true }
-http = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-tracing = { workspace = true }
-uuid = { workspace = true, features = ["v4"] }
-[dev-dependencies]
-pretty_assertions = { workspace = true }
-tempfile = { workspace = true }
