@@ -2702,6 +2702,7 @@ dependencies = [
  "codex-config",
  "codex-keyring-store",
  "codex-model-provider-info",
+ "codex-otel",
  "codex-protocol",
  "codex-secrets",
  "codex-terminal-detection",

@@ -9,7 +9,7 @@ use codex_core::config::Config;
 use codex_core::content_items_to_text;
 use codex_core::detached_memory_responses_metadata;
 use codex_core::resolve_installation_id;
-use codex_core::rollout_trace::InferenceTraceContext;
+use codex_rollout_trace::InferenceTraceContext;
 use codex_features::Feature;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
