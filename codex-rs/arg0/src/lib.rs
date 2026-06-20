@@ -523,15 +523,10 @@ mod tests {
     #[cfg(unix)]
     use anyhow::ensure;
     use codex_install_context::CodexPackageLayout;
-    use codex_install_context::InstallContext;
     use codex_install_context::InstallMethod;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use pretty_assertions::assert_eq;
     use std::fs;
-    use std::fs::File;
-    use std::path::Path;
-    use std::path::PathBuf;
-    use tempfile::TempDir;
 
     struct PackagePathTestFixture {
         _temp_dir: TempDir,

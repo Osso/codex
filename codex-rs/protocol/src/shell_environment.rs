@@ -213,8 +213,6 @@ mod windows_tests {
 
 #[cfg(all(test, not(target_os = "windows")))]
 mod non_windows_tests {
-    use super::*;
-    use pretty_assertions::assert_eq;
 
     fn make_vars(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs
