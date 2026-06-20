@@ -1,22 +1,31 @@
 [package]
-edition.workspace = true
-license.workspace = true
 name = "codex-chatgpt"
 version.workspace = true
-
-[lib]
-doctest = false
-name = "codex_chatgpt"
-path = "src/lib.rs"
+edition.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
 codex-app-server-protocol = { workspace = true }
+codex-connectors = { workspace = true }
 codex-core = { workspace = true }
-codex-exec-server = { workspace = true }
 codex-git-utils = { workspace = true }
 codex-login = { workspace = true }
+codex-model-provider = { workspace = true }
 codex-plugin = { workspace = true }
+codex-utils-cli = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["full"] }
+
+[dev-dependencies]
+codex-utils-cargo-bin = { workspace = true }
+pretty_assertions = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[lib]
+doctest = false
