@@ -2225,7 +2225,7 @@ mod tests {
                 ),
             )
             .expect("runtime paths"),
-        }));
+        );
 
         let runtime_args = InProcessClientStartArgs {
             arg0_paths: Arg0DispatchPaths::default(),

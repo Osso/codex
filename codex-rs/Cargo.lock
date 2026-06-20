@@ -1862,12 +1862,21 @@ name = "codex-chatgpt"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "clap",
  "codex-app-server-protocol",
+ "codex-connectors",
  "codex-core",
- "codex-exec-server",
  "codex-git-utils",
  "codex-login",
+ "codex-model-provider",
  "codex-plugin",
+ "codex-utils-cargo-bin",
+ "codex-utils-cli",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
