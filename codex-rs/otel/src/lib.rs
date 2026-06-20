@@ -556,3 +556,8 @@ impl RuntimeMetricsSummary {
             && self.turn_ttfm_ms == 0.0
     }
 }
+
+pub const GUARDIAN_REVIEW_COUNT_METRIC: &str = "codex.guardian.review.count";
+pub const GUARDIAN_REVIEW_DURATION_METRIC: &str = "codex.guardian.review.duration";
+pub const GUARDIAN_REVIEW_TOKEN_USAGE_METRIC: &str = "codex.guardian.review.token_usage";
+pub const GUARDIAN_REVIEW_TTFT_DURATION_METRIC: &str = "codex.guardian.review.ttft_duration";
