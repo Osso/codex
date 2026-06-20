@@ -176,7 +176,7 @@ pub(crate) fn prompt_is_rejected_by_policy(
     prompt_is_rule: bool,
 ) -> Option<&'static str> {
     match approval_policy {
-        AskForApproval::Never => Some(PROMPT_CONFLICT_REASON),
+        AskForApproval::Never | AskForApproval::AutoApprove => Some(PROMPT_CONFLICT_REASON),
         AskForApproval::OnFailure => None,
         AskForApproval::OnRequest => None,
         AskForApproval::UnlessTrusted => None,
@@ -677,7 +677,7 @@ pub(crate) fn render_decision_for_unmatched_command(
     };
     if command_is_dangerous || windows_managed_fs_restrictions_without_sandbox_backend {
         return match approval_policy {
-            AskForApproval::Never => {
+            AskForApproval::Never | AskForApproval::AutoApprove => {
                 let sandbox_is_explicitly_disabled = matches!(
                     permission_profile,
                     PermissionProfile::Disabled | PermissionProfile::External { .. }

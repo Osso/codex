@@ -237,7 +237,7 @@ impl ToolOrchestrator {
         };
 
         // Platform-specific flag gating is handled by SandboxManager::select_initial.
-        let use_legacy_landlock = turn_ctx.config.features.use_legacy_landlock();
+        let use_legacy_landlock = false;
         #[allow(deprecated)]
         let sandbox_policy_cwd = tool
             .sandbox_cwd(req)

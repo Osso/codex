@@ -356,7 +356,7 @@ pub(crate) trait Approvable<Req> {
         match policy {
             AskForApproval::OnFailure => true,
             AskForApproval::UnlessTrusted => true,
-            AskForApproval::Never => false,
+            AskForApproval::Never | AskForApproval::AutoApprove => false,
             AskForApproval::OnRequest => false,
             AskForApproval::Granular(granular_config) => granular_config.sandbox_approval,
         }
@@ -440,7 +440,6 @@ impl<'a> SandboxAttempt<'a> {
                 codex_linux_sandbox_exe: self
                     .codex_linux_sandbox_exe
                     .map(std::path::PathBuf::as_path),
-                use_legacy_landlock: self.use_legacy_landlock,
                 windows_sandbox_level: self.windows_sandbox_level,
                 windows_sandbox_private_desktop: self.windows_sandbox_private_desktop,
             })

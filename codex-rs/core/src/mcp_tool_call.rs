@@ -649,7 +649,7 @@ async fn maybe_request_codex_apps_auth_elicitation(
     }
 
     match turn_context.approval_policy.value() {
-        AskForApproval::Never => return result,
+        AskForApproval::Never | AskForApproval::AutoApprove => return result,
         AskForApproval::Granular(granular_config) if !granular_config.allows_mcp_elicitations() => {
             return result;
         }
@@ -747,7 +747,6 @@ async fn augment_mcp_tool_request_meta_with_sandbox_state(
         permission_profile: Some(permission_profile),
         codex_linux_sandbox_exe: turn_context.config.codex_linux_sandbox_exe.clone(),
         sandbox_cwd,
-        use_legacy_landlock: turn_context.config.features.use_legacy_landlock(),
     })?;
 
     match meta.as_mut() {
