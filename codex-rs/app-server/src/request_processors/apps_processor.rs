@@ -197,7 +197,7 @@ impl AppsRequestProcessor {
         let accessible_config = config.clone();
         let accessible_tx = tx.clone();
         tokio::spawn(async move {
-            let result = connectors::list_accessible_connectors_from_mcp_tools_with_mcp_manager(
+            let result = codex_core::connectors::list_accessible_connectors_from_mcp_tools_with_mcp_manager(
                 &accessible_config,
                 force_refetch,
                 Arc::clone(&environment_manager),
