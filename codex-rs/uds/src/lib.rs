@@ -86,8 +86,10 @@ impl AsyncWrite for UnixStream {
 mod platform {
     use std::io;
     use std::io::ErrorKind;
+    use std::io::Result as IoResult;
     use std::os::unix::fs::FileTypeExt;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     use tokio::fs;
     use tokio::net::UnixListener;
@@ -159,14 +161,23 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
+    use std::io;
+    use std::io::Result as IoResult;
     use std::net::Shutdown;
     use std::ops::Deref;
     use std::os::windows::io::AsRawSocket;
     use std::os::windows::io::AsSocket;
     use std::os::windows::io::BorrowedSocket;
+    use std::path::Path;
+    use std::pin::Pin;
+    use std::task::Context;
+    use std::task::Poll;
     use std::task::ready;
 
     use async_io::Async;
+    use tokio::io::AsyncRead;
+    use tokio::io::AsyncWrite;
+    use tokio::io::ReadBuf;
     use tokio::task;
     use tokio_util::compat::Compat;
     use tokio_util::compat::FuturesAsyncReadCompatExt;

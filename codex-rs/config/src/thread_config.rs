@@ -214,6 +214,7 @@ fn session_thread_config_to_toml(
 
 #[cfg(test)]
 mod tests {
+    use codex_model_provider_info::ModelProviderInfo;
     use codex_model_provider_info::WireApi;
     use pretty_assertions::assert_eq;
 
