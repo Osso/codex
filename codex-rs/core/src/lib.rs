@@ -22,6 +22,7 @@ pub use turn_metadata::detached_memory_responses_metadata;
 pub mod windows_sandbox;
 pub(crate) mod windows_sandbox_read_grants;
 pub use windows_sandbox_read_grants::grant_read_root_non_elevated;
+mod arc_monitor;
 mod flags;
 mod unavailable_tool;
 mod codex_thread;
