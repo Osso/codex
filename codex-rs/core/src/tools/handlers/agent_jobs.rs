@@ -1,16 +1,15 @@
 use crate::agent::control::SpawnAgentOptions;
-use crate::agent::exceeds_thread_spawn_depth_limit;
-use crate::agent::next_thread_spawn_depth;
-use crate::agent::status::agent_status_is_terminal;
+use crate::agent::status::is_final;
 use crate::config::Config;
 use crate::function_tool::FunctionCallError;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
-use crate::tools::handlers::multi_agents_common::build_agent_spawn_config;
+use crate::tools::handlers::multi_agents::build_agent_spawn_config;
 use crate::tools::handlers::parse_arguments;
 use codex_protocol::ThreadId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::protocol::AgentStatus;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::user_input::UserInput;
@@ -111,21 +110,19 @@ async fn build_runner_options(
     turn: &Arc<TurnContext>,
     requested_concurrency: Option<usize>,
 ) -> Result<JobRunnerOptions, FunctionCallError> {
-    let session_source = turn.session_source.clone();
-    let child_depth = next_thread_spawn_depth(&session_source);
-    let max_depth = turn.config.agent_max_depth;
-    if exceeds_thread_spawn_depth_limit(child_depth, max_depth) {
+    let multi_agent_version = turn.multi_agent_version;
+    if multi_agent_version == MultiAgentVersion::Disabled {
         return Err(FunctionCallError::RespondToModel(
-            "agent depth limit reached; this session cannot spawn more subagents".to_string(),
+            "multi-agent runtime is disabled; this session cannot spawn workers".to_string(),
         ));
     }
-    if turn.config.agent_max_threads == Some(0) {
+    let agent_max_threads = turn.config.effective_agent_max_threads(multi_agent_version);
+    if agent_max_threads == Some(0) {
         return Err(FunctionCallError::RespondToModel(
             "agent thread limit reached; this session cannot spawn more subagents".to_string(),
         ));
     }
-    let max_concurrency =
-        normalize_concurrency(requested_concurrency, turn.config.agent_max_threads);
+    let max_concurrency = normalize_concurrency(requested_concurrency, agent_max_threads);
     let base_instructions = session.get_base_instructions().await;
     let spawn_config = build_agent_spawn_config(&base_instructions, turn.as_ref())?;
     Ok(JobRunnerOptions {
@@ -211,6 +208,7 @@ async fn run_agent_job_loop(
                             "agent_job:{job_id}"
                         )))),
                         SpawnAgentOptions {
+                            parent_thread_id: Some(session.thread_id),
                             environments: Some(turn.environments.to_selections()),
                             ..Default::default()
                         },
@@ -398,7 +396,7 @@ async fn recover_running_items(
                 continue;
             }
         };
-        if agent_status_is_terminal(&session.services.agent_control.get_status(thread_id).await) {
+        if is_final(&session.services.agent_control.get_status(thread_id).await) {
             finalize_finished_item(
                 session.clone(),
                 db.clone(),
@@ -433,7 +431,7 @@ async fn find_finished_threads(
     let mut finished = Vec::new();
     for (thread_id, item) in active_items {
         let status = active_item_status(session.as_ref(), *thread_id, item).await;
-        if agent_status_is_terminal(&status) {
+        if is_final(&status) {
             finished.push((*thread_id, item.item_id.clone()));
         }
     }

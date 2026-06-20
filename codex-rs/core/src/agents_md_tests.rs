@@ -31,7 +31,6 @@ use std::ops::DerefMut;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
-use toml::Value as TomlValue;
 
 #[derive(Clone, Copy)]
 enum InjectedFailure {
@@ -977,60 +976,17 @@ async fn concatenates_root_and_cwd_docs() {
 }
 
 #[tokio::test]
-async fn discovers_agents_md_above_repo_root() {
-    let parent = tempfile::tempdir().expect("tempdir");
-    fs::write(parent.path().join("AGENTS.md"), "parent doc").unwrap();
+async fn project_root_markers_are_honored_for_agents_discovery() {
+    let root = tempfile::tempdir().expect("tempdir");
+    fs::write(root.path().join(".codex-root"), "").unwrap();
+    fs::write(root.path().join("AGENTS.md"), "parent doc").unwrap();
 
-    let repo = parent.path().join("repo");
-    fs::create_dir_all(&repo).unwrap();
-    fs::write(repo.join(".git"), "gitdir: /path/to/actual/git/dir\n").unwrap();
-    fs::write(repo.join("AGENTS.md"), "repo doc").unwrap();
-
-    let nested = repo.join("workspace/crate_a");
-    fs::create_dir_all(&nested).unwrap();
-    fs::write(nested.join("AGENTS.md"), "crate doc").unwrap();
-
-    let mut cfg = make_config(&parent, /*limit*/ 4096, /*instructions*/ None).await;
-    cfg.cwd = nested.abs();
-
-    let discovery = agents_md_paths(&cfg).await.expect("discover paths");
-    let expected_parent = AbsolutePathBuf::try_from(
-        dunce::canonicalize(parent.path().join("AGENTS.md")).expect("canonical parent doc path"),
-    )
-    .expect("absolute parent doc path");
-    let expected_repo = AbsolutePathBuf::try_from(
-        dunce::canonicalize(repo.join("AGENTS.md")).expect("canonical repo doc path"),
-    )
-    .expect("absolute repo doc path");
-    let expected_nested = AbsolutePathBuf::try_from(
-        dunce::canonicalize(nested.join("AGENTS.md")).expect("canonical nested doc path"),
-    )
-    .expect("absolute nested doc path");
-    assert_eq!(
-        discovery,
-        vec![expected_parent, expected_repo, expected_nested]
-    );
-
-    let res = get_user_instructions(&cfg).await.expect("doc expected");
-    assert_eq!(res, "parent doc\n\nrepo doc\n\ncrate doc");
-}
-
-#[tokio::test]
-async fn project_root_markers_do_not_limit_agents_discovery() {
-    let parent = tempfile::tempdir().expect("tempdir");
-    fs::write(parent.path().join("AGENTS.md"), "parent doc").unwrap();
-
-    let root = parent.path().join("root");
-    fs::create_dir_all(&root).unwrap();
-    fs::write(root.join(".codex-root"), "").unwrap();
-    fs::write(root.join("AGENTS.md"), "root doc").unwrap();
-
-    let nested = root.join("dir1");
+    let nested = root.path().join("dir1");
     fs::create_dir_all(nested.join(".git")).unwrap();
     fs::write(nested.join("AGENTS.md"), "child doc").unwrap();
 
     let mut cfg = make_config_with_project_root_markers(
-        &parent,
+        &root,
         /*limit*/ 4096,
         /*instructions*/ None,
         &[".codex-root"],
@@ -1046,7 +1002,7 @@ async fn project_root_markers_do_not_limit_agents_discovery() {
     assert_eq!(discovery[1], PathUri::from_abs_path(&expected_child));
 
     let res = get_user_instructions(&cfg).await.expect("doc expected");
-    assert_eq!(res, "parent doc\n\nroot doc\n\nchild doc");
+    assert_eq!(res, "parent doc\n\nchild doc");
 }
 
 #[tokio::test]
@@ -1155,9 +1111,9 @@ async fn instruction_sources_include_global_before_agents_md_docs() {
     );
 }
 
-/// AGENTS.override.md and AGENTS.md are both included when both are present.
+/// AGENTS.override.md is preferred over AGENTS.md when both are present.
 #[tokio::test]
-async fn agents_local_md_and_agents_md_are_both_included() {
+async fn agents_local_md_preferred() {
     let tmp = tempfile::tempdir().expect("tempdir");
     fs::write(tmp.path().join(DEFAULT_AGENTS_MD_FILENAME), "versioned").unwrap();
     fs::write(tmp.path().join(LOCAL_AGENTS_MD_FILENAME), "local").unwrap();
@@ -1168,17 +1124,13 @@ async fn agents_local_md_and_agents_md_are_both_included() {
         .await
         .expect("local doc expected");
 
-    assert_eq!(res, "local\n\nversioned");
+    assert_eq!(res, "local");
 
     let discovery = agents_md_paths(&cfg).await.expect("discover paths");
-    assert_eq!(discovery.len(), 2);
+    assert_eq!(discovery.len(), 1);
     assert_eq!(
         discovery[0].basename().as_deref(),
         Some(LOCAL_AGENTS_MD_FILENAME)
-    );
-    assert_eq!(
-        discovery[1].file_name().unwrap().to_string_lossy(),
-        DEFAULT_AGENTS_MD_FILENAME
     );
 }
 
@@ -1203,9 +1155,9 @@ async fn uses_configured_fallback_when_agents_missing() {
     assert_eq!(res, "example instructions");
 }
 
-/// AGENTS.md and configured fallbacks are all included when present.
+/// AGENTS.md remains preferred when both AGENTS.md and fallbacks are present.
 #[tokio::test]
-async fn agents_md_and_fallbacks_are_all_included() {
+async fn agents_md_preferred_over_fallbacks() {
     let tmp = tempfile::tempdir().expect("tempdir");
     fs::write(tmp.path().join("AGENTS.md"), "primary").unwrap();
     fs::write(tmp.path().join("EXAMPLE.md"), "secondary").unwrap();
@@ -1220,22 +1172,15 @@ async fn agents_md_and_fallbacks_are_all_included() {
 
     let res = get_user_instructions(&cfg)
         .await
-        .expect("project docs expected");
+        .expect("AGENTS.md should win");
 
-    assert_eq!(res, "primary\n\nsecondary");
+    assert_eq!(res, "primary");
 
     let discovery = agents_md_paths(&cfg).await.expect("discover paths");
     assert_eq!(discovery.len(), 1);
     assert_eq!(
         discovery[0].basename().as_deref(),
         Some(DEFAULT_AGENTS_MD_FILENAME)
-    );
-    assert!(
-        discovery[1]
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .eq("EXAMPLE.md")
     );
 }
 

@@ -177,7 +177,6 @@ pub(crate) fn prompt_is_rejected_by_policy(
 ) -> Option<&'static str> {
     match approval_policy {
         AskForApproval::Never => Some(PROMPT_CONFLICT_REASON),
-        AskForApproval::AutoApprove => None,
         AskForApproval::OnFailure => None,
         AskForApproval::OnRequest => None,
         AskForApproval::UnlessTrusted => None,
@@ -371,7 +370,6 @@ impl ExecPolicyManager {
                 } else {
                     None
                 },
-                pre_approved: false,
             },
         }
     }
@@ -679,8 +677,18 @@ pub(crate) fn render_decision_for_unmatched_command(
     };
     if command_is_dangerous || windows_managed_fs_restrictions_without_sandbox_backend {
         return match approval_policy {
-            AskForApproval::Never => Decision::Forbidden,
-            AskForApproval::AutoApprove => Decision::Allow,
+            AskForApproval::Never => {
+                let sandbox_is_explicitly_disabled = matches!(
+                    permission_profile,
+                    PermissionProfile::Disabled | PermissionProfile::External { .. }
+                );
+                if sandbox_is_explicitly_disabled {
+                    // If the sandbox is explicitly disabled, we should allow the command to run
+                    Decision::Allow
+                } else {
+                    Decision::Forbidden
+                }
+            }
             AskForApproval::OnFailure
             | AskForApproval::OnRequest
             | AskForApproval::UnlessTrusted
@@ -689,7 +697,7 @@ pub(crate) fn render_decision_for_unmatched_command(
     }
 
     match approval_policy {
-        AskForApproval::Never | AskForApproval::AutoApprove | AskForApproval::OnFailure => {
+        AskForApproval::Never | AskForApproval::OnFailure => {
             // We allow the command to run, relying on the sandbox for
             // protection.
             Decision::Allow

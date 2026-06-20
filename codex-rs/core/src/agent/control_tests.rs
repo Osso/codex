@@ -38,10 +38,6 @@ use tokio::time::sleep;
 use tokio::time::timeout;
 use toml::Value as TomlValue;
 
-fn agent_path(path: &str) -> AgentPath {
-    AgentPath::try_from(path).expect("valid agent path")
-}
-
 async fn test_config_with_cli_overrides(
     cli_overrides: Vec<(String, TomlValue)>,
 ) -> (TempDir, Config) {
@@ -2190,7 +2186,11 @@ async fn spawn_thread_subagent_uses_role_specific_nickname_candidates() {
 
 #[tokio::test]
 async fn resume_thread_subagent_restores_stored_nickname_and_role() {
-    let (home, config) = test_config().await;
+    let (home, mut config) = test_config().await;
+    config
+        .features
+        .enable(Feature::Sqlite)
+        .expect("test config should allow sqlite");
     let state_db = init_state_db(&config).await;
     let manager = ThreadManager::with_models_provider_home_and_state_for_tests(
         CodexAuth::from_api_key("dummy"),
@@ -2646,53 +2646,6 @@ async fn shutdown_agent_tree_closes_live_descendants() {
     let mut shutdown_ids = shutdown_ids;
     shutdown_ids.sort_by_key(std::string::ToString::to_string);
     assert_eq!(shutdown_ids, expected_shutdown_ids);
-}
-
-#[tokio::test]
-async fn spawn_agent_releases_stale_counted_agent_before_enforcing_thread_limit() {
-    let harness = AgentControlHarness::new().await;
-    let (parent_thread_id, _parent_thread) = harness.start_thread().await;
-    let mut config = harness.config.clone();
-    config.agent_max_threads = Some(1);
-
-    let stale_thread_id = harness
-        .control
-        .spawn_agent(
-            config.clone(),
-            text_input("hello stale child"),
-            Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id,
-                depth: 1,
-                agent_path: Some(agent_path("/root/stale_child")),
-                agent_nickname: None,
-                agent_role: Some("explorer".to_string()),
-            })),
-        )
-        .await
-        .expect("initial child spawn should succeed");
-    let _ = harness
-        .manager
-        .remove_thread(&stale_thread_id)
-        .await
-        .expect("stale child should be removed from thread manager");
-
-    let replacement_thread_id = harness
-        .control
-        .spawn_agent(
-            config,
-            text_input("hello replacement child"),
-            Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id,
-                depth: 1,
-                agent_path: Some(agent_path("/root/replacement_child")),
-                agent_nickname: None,
-                agent_role: Some("explorer".to_string()),
-            })),
-        )
-        .await
-        .expect("stale counted child should not block replacement spawn");
-
-    assert_ne!(replacement_thread_id, stale_thread_id);
 }
 
 #[tokio::test]

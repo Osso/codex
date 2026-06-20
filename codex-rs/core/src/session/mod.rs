@@ -13,7 +13,6 @@ use std::time::UNIX_EPOCH;
 use crate::agent::AgentControl;
 use crate::agent::AgentStatus;
 use crate::agent::agent_status_from_event;
-use crate::agent::status::agent_status_is_terminal;
 use crate::agent::status::is_final;
 use crate::agents_md::LoadedAgentsMd;
 use crate::attestation::AttestationProvider;
@@ -39,20 +38,11 @@ use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::exec_policy::ExecPolicyManager;
 use crate::image_preparation::prepare_response_items;
 use crate::parse_turn_item;
-use crate::path_utils::normalize_for_native_workdir;
-use crate::permission_prompt::maybe_decide_command_approval_with_permission_prompt_tool;
 use crate::realtime_conversation::RealtimeConversationManager;
-use crate::rollout_trace::AgentResultTracePayload;
-use crate::rollout_trace::ThreadStartedTraceMetadata;
-use crate::rollout_trace::ThreadTraceContext;
-use crate::session_prefix::format_subagent_notification_message;
 use crate::session::turn_context::TurnEnvironment;
 use crate::session_prefix::format_inter_agent_completion_message;
 use crate::skills::SkillRenderSideEffects;
 use crate::skills_load_input_from_config;
-use crate::telemetry::current_span_trace_id;
-use crate::telemetry::current_span_w3c_trace_context;
-use crate::telemetry::set_parent_from_w3c_trace_context;
 use crate::turn_metadata::TurnMetadataState;
 use crate::turn_timing::now_unix_timestamp_ms;
 use async_channel::Receiver;
@@ -80,6 +70,7 @@ use codex_hooks::Hooks;
 use codex_hooks::HooksConfig;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
+use codex_login::auth_env_telemetry::collect_auth_env_telemetry;
 use codex_login::default_client::originator;
 use codex_mcp::McpConnectionManager;
 use codex_mcp::McpResourceClient;
@@ -90,6 +81,9 @@ use codex_models_manager::manager::SharedModelsManager;
 use codex_network_proxy::NetworkProxy;
 use codex_network_proxy::NetworkProxyAuditMetadata;
 use codex_network_proxy::normalize_host;
+use codex_otel::current_span_trace_id;
+use codex_otel::current_span_w3c_trace_context;
+use codex_otel::set_parent_from_w3c_trace_context;
 use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::ElicitationRequestEvent;
@@ -146,6 +140,9 @@ use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_rmcp_client::ElicitationResponse;
 use codex_rollout::state_db;
+use codex_rollout_trace::AgentResultTracePayload;
+use codex_rollout_trace::ThreadStartedTraceMetadata;
+use codex_rollout_trace::ThreadTraceContext;
 use codex_sandboxing::policy_transforms::intersect_permission_profiles;
 use codex_shell_command::parse_command::parse_command;
 use codex_terminal_detection::user_agent;
@@ -323,9 +320,6 @@ use crate::stream_events_utils::HandleOutputCtx;
 #[cfg(test)]
 use crate::stream_events_utils::handle_output_item_done;
 use crate::tasks::ReviewTask;
-use crate::telemetry::SessionTelemetry;
-use crate::telemetry::THREAD_STARTED_METRIC;
-use crate::telemetry::TelemetryAuthMode;
 use crate::tools::network_approval::NetworkApprovalService;
 use crate::tools::network_approval::build_blocked_request_observer;
 use crate::tools::network_approval::build_network_policy_decider;
@@ -333,12 +327,19 @@ use crate::tools::network_approval::build_network_policy_decider;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::sandboxing::ApprovalStore;
 use crate::turn_timing::TurnTimingState;
+use crate::turn_timing::record_turn_ttfm_metric;
 use crate::unified_exec::UnifiedExecProcessManager;
+use crate::windows_sandbox::WindowsSandboxLevelExt;
 use codex_core_plugins::PluginsManager;
 use codex_core_plugins::RecommendedPluginCandidatesInput;
 use codex_git_utils::get_git_repo_root;
 use codex_mcp::McpConfig;
 use codex_mcp::compute_auth_statuses;
+use codex_mcp::effective_mcp_servers_from_configured;
+use codex_mcp::host_owned_codex_apps_enabled;
+use codex_otel::SessionTelemetry;
+use codex_otel::THREAD_STARTED_METRIC;
+use codex_otel::TelemetryAuthMode;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary as ReasoningSummaryConfig;
@@ -474,7 +475,7 @@ impl Codex {
     pub(crate) async fn spawn(args: CodexSpawnArgs) -> CodexResult<CodexSpawnOk> {
         let parent_trace = match args.parent_trace {
             Some(trace) => {
-                if crate::telemetry::context_from_w3c_trace_context(&trace).is_some() {
+                if codex_otel::context_from_w3c_trace_context(&trace).is_some() {
                     Some(trace)
                 } else {
                     warn!("ignoring invalid thread spawn trace carrier");
@@ -625,7 +626,6 @@ impl Codex {
             base_instructions,
             compact_prompt: config.compact_prompt.clone(),
             approval_policy: config.permissions.approval_policy.clone(),
-            permission_prompt_tool: config.permission_prompt_tool.clone(),
             approvals_reviewer: config.approvals_reviewer,
             permission_profile_state: session_permission_profile_state_from_config(&config)?,
             windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
@@ -788,7 +788,6 @@ impl Codex {
         Ok(event)
     }
 
-    #[cfg(test)]
     pub async fn steer_input(
         &self,
         input: Vec<UserInput>,
@@ -796,22 +795,6 @@ impl Codex {
         expected_turn_id: Option<&str>,
         client_user_message_id: Option<String>,
         responsesapi_client_metadata: Option<HashMap<String, String>>,
-    ) -> Result<String, SteerInputError> {
-        self.steer_input_with_id(
-            input,
-            expected_turn_id,
-            responsesapi_client_metadata,
-            /*steer_id*/ None,
-        )
-        .await
-    }
-
-    pub async fn steer_input_with_id(
-        &self,
-        input: Vec<UserInput>,
-        expected_turn_id: Option<&str>,
-        responsesapi_client_metadata: Option<HashMap<String, String>>,
-        steer_id: Option<String>,
     ) -> Result<String, SteerInputError> {
         self.session
             .steer_input(
@@ -1785,7 +1768,7 @@ impl Session {
                 status
             }
         };
-        if !agent_status_is_terminal(&status) {
+        if !is_final(&status) {
             return;
         }
 
@@ -1919,6 +1902,7 @@ impl Session {
         turn_context: &TurnContext,
         item: TurnItem,
     ) {
+        record_turn_ttfm_metric(turn_context, &item).await;
         self.send_event(
             turn_context,
             EventMsg::ItemCompleted(ItemCompletedEvent {
@@ -2098,23 +2082,6 @@ impl Session {
         additional_permissions: Option<AdditionalPermissionProfile>,
         available_decisions: Option<Vec<ReviewDecision>>,
     ) -> ReviewDecision {
-        if let Some(decision) = maybe_decide_command_approval_with_permission_prompt_tool(
-            turn_context.config.permission_prompt_tool.as_deref(),
-            &call_id,
-            &command,
-            cwd.as_path(),
-            reason.as_deref(),
-            &self.services.permission_prompt_session_rule_cache,
-            |server, tool, arguments| async move {
-                self.call_tool(&server, &tool, Some(arguments), /*meta*/ None)
-                    .await
-            },
-        )
-        .await
-        {
-            return decision;
-        }
-
         //  command-level approvals use `call_id`.
         // `approval_id` is only present for subcommand callbacks (execve intercept)
         let effective_approval_id = approval_id.clone().unwrap_or_else(|| call_id.clone());
@@ -2232,13 +2199,6 @@ impl Session {
             AskForApproval::Never => {
                 return Some(RequestPermissionsResponse {
                     permissions: RequestPermissionProfile::default(),
-                    scope: PermissionGrantScope::Turn,
-                    strict_auto_review: false,
-                });
-            }
-            AskForApproval::AutoApprove => {
-                return Some(RequestPermissionsResponse {
-                    permissions: args.permissions,
                     scope: PermissionGrantScope::Turn,
                     strict_auto_review: false,
                 });
@@ -3141,7 +3101,9 @@ impl Session {
             let available_skills = build_available_skills(
                 turn_context.turn_skills.snapshot.outcome(),
                 default_skill_metadata_budget(turn_context.model_info.context_window),
-                SkillRenderSideEffects::ThreadStart(std::marker::PhantomData),
+                SkillRenderSideEffects::ThreadStart {
+                    session_telemetry: &self.services.session_telemetry,
+                },
             );
             if let Some(available_skills) = available_skills {
                 let warning_message = available_skills.warning_message.clone();
@@ -3633,7 +3595,6 @@ impl Session {
         clippy::await_holding_invalid_type,
         reason = "active turn checks and turn state updates must remain atomic"
     )]
-    #[cfg(test)]
     pub async fn steer_input(
         &self,
         input: Vec<UserInput>,

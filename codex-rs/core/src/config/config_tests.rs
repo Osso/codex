@@ -65,6 +65,7 @@ use codex_core_plugins::PluginsManager;
 use codex_exec_server::LOCAL_FS;
 use codex_features::Feature;
 use codex_features::FeaturesToml;
+use codex_model_provider_info::LMSTUDIO_OSS_PROVIDER_ID;
 use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
 use codex_model_provider_info::WireApi;
 use codex_models_manager::bundled_models_response;
@@ -77,6 +78,7 @@ use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 use codex_protocol::models::ManagedFileSystemPermissions;
 use codex_protocol::models::PermissionProfile;
+use codex_protocol::models::SandboxEnforcement;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
@@ -201,49 +203,6 @@ async fn load_config_normalizes_relative_cwd_override() -> std::io::Result<()> {
 
     assert_eq!(config.cwd, expected_cwd);
     Ok(())
-}
-
-#[test]
-fn pop_string_cli_override_uses_last_value() -> std::io::Result<()> {
-    let mut overrides = vec![
-        (
-            "model".to_string(),
-            toml::Value::String("gpt-5".to_string()),
-        ),
-        (
-            "permission_prompt_tool".to_string(),
-            toml::Value::String("mcp__first__tool".to_string()),
-        ),
-        (
-            "permission_prompt_tool".to_string(),
-            toml::Value::String("mcp__second__tool".to_string()),
-        ),
-    ];
-
-    let permission_prompt_tool = pop_string_cli_override(&mut overrides, "permission_prompt_tool")?;
-
-    assert_eq!(permission_prompt_tool.as_deref(), Some("mcp__second__tool"));
-    assert_eq!(
-        overrides,
-        vec![(
-            "model".to_string(),
-            toml::Value::String("gpt-5".to_string())
-        )]
-    );
-    Ok(())
-}
-
-#[test]
-fn pop_string_cli_override_rejects_non_string_values() {
-    let mut overrides = vec![(
-        "permission_prompt_tool".to_string(),
-        toml::Value::Boolean(true),
-    )];
-
-    let error = pop_string_cli_override(&mut overrides, "permission_prompt_tool")
-        .expect_err("expected error");
-
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 }
 
 #[tokio::test]
@@ -651,15 +610,116 @@ fn rejects_provider_aws_for_custom_provider() {
 name = "Custom Provider"
 
 [model_providers.custom.aws]
-profile = "my-aws-profile"
+profile = "codex-bedrock"
 "#,
     )
     .unwrap_err();
 
     assert!(
-        err.to_string()
-            .contains("model_providers.custom: provider aws is not supported for custom providers")
+        err.to_string().contains(
+            "model_providers.custom: provider aws is only supported for `amazon-bedrock`"
+        )
     );
+}
+
+#[test]
+fn accepts_amazon_bedrock_aws_profile_override() {
+    let cfg = toml::from_str::<ConfigToml>(
+        r#"
+[model_providers.amazon-bedrock.aws]
+profile = "codex-bedrock"
+region = "us-west-2"
+"#,
+    )
+    .expect("Amazon Bedrock AWS overrides should deserialize");
+
+    assert_eq!(
+        cfg.model_providers
+            .get("amazon-bedrock")
+            .and_then(|provider| provider.aws.as_ref())
+            .and_then(|aws| aws.profile.as_deref()),
+        Some("codex-bedrock")
+    );
+    assert_eq!(
+        cfg.model_providers
+            .get("amazon-bedrock")
+            .and_then(|provider| provider.aws.as_ref())
+            .and_then(|aws| aws.region.as_deref()),
+        Some("us-west-2")
+    );
+}
+
+#[tokio::test]
+async fn load_config_applies_amazon_bedrock_aws_profile_override() {
+    let cfg = toml::from_str::<ConfigToml>(
+        r#"
+model_provider = "amazon-bedrock"
+
+[model_providers.amazon-bedrock.aws]
+profile = "codex-bedrock"
+region = "us-west-2"
+"#,
+    )
+    .expect("Amazon Bedrock AWS overrides should deserialize");
+
+    let config = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        tempdir().expect("tempdir").abs(),
+    )
+    .await
+    .expect("load config");
+
+    assert_eq!(config.model_provider_id, "amazon-bedrock");
+    assert_eq!(
+        config
+            .model_provider
+            .aws
+            .as_ref()
+            .and_then(|aws| aws.profile.as_deref()),
+        Some("codex-bedrock")
+    );
+    assert_eq!(
+        config
+            .model_provider
+            .aws
+            .as_ref()
+            .and_then(|aws| aws.region.as_deref()),
+        Some("us-west-2")
+    );
+}
+
+#[tokio::test]
+async fn load_config_rejects_unsupported_amazon_bedrock_overrides() {
+    let cfg = toml::from_str::<ConfigToml>(
+        r#"
+model_provider = "amazon-bedrock"
+
+[model_providers.amazon-bedrock]
+name = "Custom Bedrock"
+base_url = "https://bedrock.example.com/v1"
+requires_openai_auth = true
+supports_websockets = true
+
+[model_providers.amazon-bedrock.aws]
+profile = "codex-bedrock"
+region = "us-west-2"
+"#,
+    )
+    .expect("Amazon Bedrock unsupported overrides should deserialize");
+
+    let err = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        tempdir().expect("tempdir").abs(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains(
+        "model_providers.amazon-bedrock only supports changing `aws.profile` and `aws.region`; other non-default provider fields are not supported"
+    ));
 }
 
 #[test]
@@ -685,8 +745,6 @@ fn config_toml_deserializes_model_availability_nux() {
             status_line_use_colors: true,
             terminal_title: None,
             theme: None,
-            strong_color: None,
-            code_color: None,
             pet: None,
             pet_anchor: TuiPetAnchor::Composer,
             session_picker_view: None,
@@ -3521,8 +3579,6 @@ fn tui_config_missing_notifications_field_defaults_to_enabled() {
             status_line_use_colors: true,
             terminal_title: None,
             theme: None,
-            strong_color: None,
-            code_color: None,
             pet: None,
             pet_anchor: TuiPetAnchor::Composer,
             session_picker_view: None,
@@ -8696,12 +8752,18 @@ fn test_set_default_oss_provider() -> std::io::Result<()> {
     let content = std::fs::read_to_string(&config_path)?;
     assert!(content.contains("oss_provider = \"ollama\""));
 
-    // Test updating existing config with other keys preserved
+    // Test updating existing config
     std::fs::write(&config_path, "model = \"gpt-4\"\n")?;
+    set_default_oss_provider(codex_home, LMSTUDIO_OSS_PROVIDER_ID)?;
+    let content = std::fs::read_to_string(&config_path)?;
+    assert!(content.contains("oss_provider = \"lmstudio\""));
+    assert!(content.contains("model = \"gpt-4\""));
+
+    // Test overwriting existing oss_provider
     set_default_oss_provider(codex_home, OLLAMA_OSS_PROVIDER_ID)?;
     let content = std::fs::read_to_string(&config_path)?;
     assert!(content.contains("oss_provider = \"ollama\""));
-    assert!(content.contains("model = \"gpt-4\""));
+    assert!(!content.contains("oss_provider = \"lmstudio\""));
 
     // Test invalid provider
     let result = set_default_oss_provider(codex_home, "invalid_provider");

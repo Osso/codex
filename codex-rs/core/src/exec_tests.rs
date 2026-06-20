@@ -8,6 +8,7 @@ use pretty_assertions::assert_eq;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
+use tokio::time::timeout;
 
 fn make_exec_output(
     exit_code: i32,
@@ -368,6 +369,7 @@ async fn process_exec_tool_call_preserves_full_buffer_capture_policy() -> Result
         &cwd,
         std::slice::from_ref(&cwd),
         &None,
+        /*use_legacy_landlock*/ false,
         /*stdout_stream*/ None,
     )
     .await?;
@@ -1103,8 +1105,6 @@ async fn process_exec_tool_call_respects_cancellation_token() -> Result<()> {
     let env: HashMap<String, String> = std::env::vars().collect();
     let cancel_token = CancellationToken::new();
     let cancel_tx = cancel_token.clone();
-    let sandbox_policy = SandboxPolicy::DangerFullAccess;
-    let permission_profile = PermissionProfile::from_legacy_sandbox_policy(&sandbox_policy);
     let params = ExecParams {
         command,
         cwd: cwd.clone(),
@@ -1127,16 +1127,17 @@ async fn process_exec_tool_call_respects_cancellation_token() -> Result<()> {
         Duration::from_secs(5),
         process_exec_tool_call(
             params,
-            &permission_profile,
+            &PermissionProfile::Disabled,
             &cwd,
             std::slice::from_ref(&cwd),
             &None,
+            /*use_legacy_landlock*/ false,
             /*stdout_stream*/ None,
         ),
     )
     .await
     .expect("cancellation should stop the process promptly");
-    let output = result;
+    let output = result.expect("cancellation should return a non-timeout exec result");
     assert!(!output.timed_out);
     assert_ne!(output.exit_code, 0);
     assert_ne!(output.exit_code, EXEC_TIMEOUT_EXIT_CODE);

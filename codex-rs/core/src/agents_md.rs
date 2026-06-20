@@ -3,17 +3,19 @@
 //! Project-level documentation is primarily stored in files named `AGENTS.md`.
 //! Additional fallback filenames can be configured via `project_doc_fallback_filenames`.
 //! We include the concatenation of all files found along the path from the
-//! filesystem root to the current working directory as follows:
+//! project root to the current working directory as follows:
 //!
-//! 1.  Walk upwards from the current working directory to collect all ancestor
-//!     directories.
-//! 2.  Collect every `AGENTS.md` found from the filesystem root down to the
+//! 1.  Determine the project root by walking upwards from the current working
+//!     directory until a configured `project_root_markers` entry is found.
+//!     When `project_root_markers` is unset, the default marker list is used
+//!     (`.git`). If no marker is found, only the current working directory is
+//!     considered. An empty marker list disables parent traversal.
+//! 2.  Collect every `AGENTS.md` found from the project root down to the
 //!     current working directory (inclusive) and concatenate their contents in
 //!     that order.
+//! 3.  We do **not** walk past the project root.
 
 use crate::config::Config;
-use crate::config::rules::load_rules_from_dir;
-use codex_exec_server::Environment;
 use crate::context::ContextualUserFragment;
 use crate::context::UserInstructions as ContextUserInstructions;
 use crate::environment_selection::TurnEnvironmentSnapshot;
@@ -27,6 +29,7 @@ use codex_extension_api::UserInstructions;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use std::io;
+use toml::Value as TomlValue;
 use tracing::error;
 
 /// Default filename scanned for AGENTS.md instructions.

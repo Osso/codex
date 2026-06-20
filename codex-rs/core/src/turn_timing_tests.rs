@@ -7,21 +7,25 @@ use codex_protocol::models::ResponseItem;
 use pretty_assertions::assert_eq;
 use std::time::Duration;
 use std::time::Instant;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use super::TurnProfilePhase;
 use super::TurnProfileState;
 use super::TurnTimingState;
+use super::response_item_records_turn_ttft;
+use crate::ResponseEvent;
 
 #[tokio::test]
-async fn turn_timing_state_tracks_start_and_duration() {
+async fn turn_timing_state_records_ttft_only_once_per_turn() {
     let state = TurnTimingState::default();
-    assert!(state.started_at_unix_secs().await.is_none());
-    assert!(state.time_to_first_token_ms().await.is_none());
+    assert_eq!(
+        state
+            .record_ttft_for_response_event(&ResponseEvent::OutputTextDelta("hi".to_string()))
+            .await,
+        None
+    );
 
-    let before = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
     state.mark_turn_started(Instant::now()).await;
     assert_eq!(
         state

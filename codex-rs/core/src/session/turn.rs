@@ -64,8 +64,6 @@ use crate::tools::router::extension_tool_executors;
 use crate::tools::spec_plan::search_tool_enabled;
 use crate::tools::spec_plan::tool_suggest_enabled;
 use crate::turn_diff_tracker::TurnDiffTracker;
-use crate::unavailable_tool::collect_unavailable_called_tools;
-use crate::util::backoff;
 use crate::turn_timing::record_turn_ttft_metric;
 use crate::util::error_or_panic;
 use codex_analytics::AppInvocation;
@@ -115,8 +113,6 @@ use codex_utils_stream_parser::strip_citations;
 use futures::future::BoxFuture;
 use futures::prelude::*;
 use futures::stream::FuturesOrdered;
-#[cfg(test)]
-use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 use tracing::error;
@@ -438,46 +434,6 @@ pub(crate) async fn run_turn(
     }
 
     last_agent_message
-}
-
-#[cfg(test)]
-pub(crate) fn apply_user_prompt_hook_updated_input(input: &mut Vec<UserInput>, updated: &Value) {
-    if let Ok(updated_input) = serde_json::from_value::<Vec<UserInput>>(updated.clone()) {
-        *input = updated_input;
-        return;
-    }
-
-    if let Ok(updated_input) = serde_json::from_value::<UserInput>(updated.clone()) {
-        match updated_input {
-            UserInput::Text { text, .. } => prepend_user_text_input(input, text),
-            _ => *input = vec![updated_input],
-        }
-        return;
-    }
-
-    let additional_context = updated
-        .get("additional_context")
-        .and_then(Value::as_str)
-        .or_else(|| updated.as_str());
-    if let Some(additional_context) = additional_context {
-        prepend_user_text_input(input, additional_context.to_string());
-    }
-}
-
-pub(crate) fn prepend_user_text_input(input: &mut Vec<UserInput>, text: String) {
-    let text = match input.first() {
-        Some(UserInput::Text { .. }) if !text.ends_with(char::is_whitespace) => {
-            format!("{text}\r\n\r\n")
-        }
-        _ => text,
-    };
-    input.insert(
-        0,
-        UserInput::Text {
-            text,
-            text_elements: Vec::new(),
-        },
-    );
 }
 
 #[instrument(level = "trace", skip_all)]
@@ -2021,6 +1977,8 @@ async fn try_run_sampling_request(
         sess.services
             .session_telemetry
             .record_responses(&handle_responses, &event);
+        record_turn_ttft_metric(&turn_context, &event).await;
+
         match event {
             ResponseEvent::Created => {}
             ResponseEvent::OutputItemDone(item) => {

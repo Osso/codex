@@ -79,7 +79,7 @@ pub(crate) struct RunningTask {
     pub(crate) turn_extension_data: Arc<ExtensionData>,
     pub(crate) _agent_execution_guard: Option<AgentExecutionGuard>,
     // Timer recorded when the task drops to capture the full turn duration.
-    pub(crate) _timer: Option<crate::telemetry::Timer>,
+    pub(crate) _timer: Option<codex_otel::Timer>,
 }
 
 /// Mutable state for a single turn.

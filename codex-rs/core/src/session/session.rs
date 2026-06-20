@@ -74,7 +74,6 @@ pub(crate) struct SessionConfiguration {
 
     /// When to escalate for approval for execution
     pub(super) approval_policy: Constrained<AskForApproval>,
-    pub(super) permission_prompt_tool: Option<String>,
     pub(super) approvals_reviewer: ApprovalsReviewer,
     /// Permission profile state for the session. Keep the constrained profile,
     /// active profile id, and profile-defined workspace roots in sync by using
@@ -183,7 +182,6 @@ impl SessionConfiguration {
             model_provider_id: self.original_config_do_not_use.model_provider_id.clone(),
             service_tier: self.service_tier.clone(),
             approval_policy: self.approval_policy.value(),
-            permission_prompt_tool: self.permission_prompt_tool.clone(),
             approvals_reviewer: self.approvals_reviewer,
             permission_profile: self.permission_profile(),
             active_permission_profile: self.active_permission_profile(),
@@ -738,6 +736,10 @@ impl Session {
             let originator = originator().value;
             let terminal_type = user_agent();
             let session_model = session_configuration.collaboration_mode.model().to_string();
+            let auth_env_telemetry = collect_auth_env_telemetry(
+                &session_configuration.provider,
+                auth_manager.codex_api_key_env_enabled(),
+            );
             let mut session_telemetry = SessionTelemetry::new(
                 thread_id,
                 session_model.as_str(),
@@ -749,7 +751,8 @@ impl Session {
                 config.otel.log_user_prompt,
                 terminal_type.clone(),
                 session_configuration.session_source.clone(),
-            );
+            )
+            .with_auth_env(auth_env_telemetry.to_otel_metadata());
             if let Some(service_name) = session_configuration.metrics_service_name.as_deref() {
                 session_telemetry = session_telemetry.with_metrics_service_name(service_name);
             }
@@ -764,7 +767,7 @@ impl Session {
                 model: Some(session_model.clone()),
                 slug: Some(session_model),
             };
-            config.features.emit_metrics();
+            config.features.emit_metrics(&session_telemetry);
             session_telemetry.counter(
                 THREAD_STARTED_METRIC,
                 /*inc*/ 1,
@@ -1010,11 +1013,6 @@ impl Session {
                 session_telemetry,
                 models_manager: Arc::clone(&models_manager),
                 tool_approvals: Mutex::new(ApprovalStore::default()),
-                permission_prompt_session_rule_cache: Mutex::new(
-                    crate::permission_prompt::PermissionPromptSessionRuleCache::from_config(
-                        config.as_ref(),
-                    ),
-                ),
                 guardian_rejections: Mutex::new(HashMap::new()),
                 guardian_rejection_circuit_breaker: Mutex::new(Default::default()),
                 runtime_handle: tokio::runtime::Handle::current(),

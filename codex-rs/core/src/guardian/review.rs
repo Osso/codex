@@ -196,7 +196,7 @@ fn track_guardian_review(
     approval_request_source: GuardianApprovalRequestSource,
     reviewed_action: &GuardianReviewedAction,
     result: GuardianReviewAnalyticsResult,
-    _completed_at_ms: u64,
+    completed_at_ms: u64,
 ) {
     emit_guardian_review_metrics(
         &session.services.session_telemetry,
@@ -208,7 +208,7 @@ fn track_guardian_review(
     session
         .services
         .analytics_events_client
-        .track_guardian_review(tracking, result);
+        .track_guardian_review(tracking, result, completed_at_ms);
 }
 
 async fn record_guardian_non_denial(session: &Arc<Session>, turn_id: &str) {
@@ -294,7 +294,7 @@ async fn run_guardian_review(
         reviewed_action.clone(),
         GUARDIAN_REVIEW_TIMEOUT.as_millis() as u64,
     );
-    let started_at_ms = now_unix_timestamp_ms();
+    let started_at_ms = review_tracking.started_at_ms.try_into().unwrap_or_default();
     session
         .send_event(
             turn.as_ref(),

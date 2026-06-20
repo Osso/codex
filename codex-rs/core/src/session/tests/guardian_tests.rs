@@ -1,13 +1,10 @@
 use super::*;
 use crate::compact::InitialContextInjection;
-use crate::environment_selection::ResolvedTurnEnvironments;
 use crate::exec_policy::ExecPolicyManager;
 use crate::guardian::GUARDIAN_REVIEWER_NAME;
 use crate::sandboxing::SandboxPermissions;
 use crate::test_support::models_manager_with_provider;
-use crate::tools::context::ExecCommandToolOutput;
 use crate::tools::context::ToolCallSource;
-use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::turn_diff_tracker::TurnDiffTracker;
@@ -325,7 +322,7 @@ async fn guardian_allows_shell_command_additional_permissions_requests_past_poli
     );
     let session = Arc::new(session);
     let turn_context = Arc::new(turn_context_raw);
-    let timeout_ms: u64 = if cfg!(windows) { 2_500 } else { 1_000 };
+    let expiration_ms: u64 = if cfg!(windows) { 2_500 } else { 1_000 };
 
     let handler = crate::tools::handlers::ShellCommandHandler::from(
         codex_tools::ShellCommandBackendConfig::Classic,
@@ -341,8 +338,6 @@ async fn guardian_allows_shell_command_additional_permissions_requests_past_poli
             call_id: "test-call".to_string(),
             tool_name: codex_tools::ToolName::plain("shell_command"),
             source: crate::tools::context::ToolCallSource::Direct,
-            pre_tool_use_approved: false,
-            pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
                     "command": "echo hi",
@@ -447,8 +442,6 @@ async fn strict_auto_review_turn_grant_forces_guardian_for_shell_command_policy_
             call_id: "strict-shell-command-call".to_string(),
             tool_name: codex_tools::ToolName::plain("shell_command"),
             source: ToolCallSource::Direct,
-            pre_tool_use_approved: false,
-            pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
                     "command": "echo hi",
@@ -461,8 +454,8 @@ async fn strict_auto_review_turn_grant_forces_guardian_for_shell_command_policy_
         })
         .await;
 
-    let output = resp.expect("expected Ok result");
-    assert!(exec_output_text(&output).contains("hi"));
+    let output = expect_text_output(&resp.expect("expected Ok result"));
+    assert!(output.contains("hi"));
     let guardian_request = guardian_request_log.single_request();
     assert!(guardian_request.body_contains_text("echo hi"));
 }
@@ -496,8 +489,6 @@ async fn guardian_allows_unified_exec_additional_permissions_requests_past_polic
             call_id: "exec-call".to_string(),
             tool_name: codex_tools::ToolName::plain("exec_command"),
             source: crate::tools::context::ToolCallSource::Direct,
-            pre_tool_use_approved: false,
-            pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
                     "cmd": "echo hi",
@@ -624,8 +615,6 @@ async fn shell_command_allows_sticky_turn_permissions_without_inline_request_per
             call_id: "sticky-turn-grant".to_string(),
             tool_name: codex_tools::ToolName::plain("shell_command"),
             source: crate::tools::context::ToolCallSource::Direct,
-            pre_tool_use_approved: false,
-            pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
                     "command": "echo hi",
@@ -738,7 +727,7 @@ async fn guardian_subagent_does_not_inherit_parent_exec_policy_rules() {
         metrics_service_name: None,
         inherited_environments: None,
         inherited_exec_policy: Some(Arc::new(parent_exec_policy)),
-        parent_rollout_thread_trace: crate::rollout_trace::ThreadTraceContext::disabled(),
+        parent_rollout_thread_trace: codex_rollout_trace::ThreadTraceContext::disabled(),
         user_shell_override: None,
         parent_trace: None,
         environment_selections: Vec::new(),

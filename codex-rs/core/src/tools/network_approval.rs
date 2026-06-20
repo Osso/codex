@@ -39,9 +39,16 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NetworkApprovalMode {
+    Immediate,
+    Deferred,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct NetworkApprovalSpec {
     pub network: Option<NetworkProxy>,
+    pub mode: NetworkApprovalMode,
     pub trigger: GuardianNetworkAccessTrigger,
     pub command: String,
 }
@@ -79,10 +86,15 @@ impl DeferredNetworkApproval {
 #[derive(Debug)]
 pub(crate) struct ActiveNetworkApproval {
     registration_id: Option<String>,
+    mode: NetworkApprovalMode,
     cancellation_token: CancellationToken,
 }
 
 impl ActiveNetworkApproval {
+    pub(crate) fn mode(&self) -> NetworkApprovalMode {
+        self.mode
+    }
+
     pub(crate) fn cancellation_token(&self) -> CancellationToken {
         self.cancellation_token.clone()
     }
@@ -90,15 +102,18 @@ impl ActiveNetworkApproval {
     pub(crate) fn into_deferred(self) -> Option<DeferredNetworkApproval> {
         let ActiveNetworkApproval {
             registration_id,
+            mode,
             cancellation_token,
         } = self;
-        match registration_id {
-            Some(registration_id) => Some(DeferredNetworkApproval {
-                registration_id,
-                cancellation_token,
-                finish_outcome: Arc::new(OnceCell::new()),
-            }),
-            None => None,
+        match (mode, registration_id) {
+            (NetworkApprovalMode::Deferred, Some(registration_id)) => {
+                Some(DeferredNetworkApproval {
+                    registration_id,
+                    cancellation_token,
+                    finish_outcome: Arc::new(OnceCell::new()),
+                })
+            }
+            _ => None,
         }
     }
 }
@@ -341,6 +356,10 @@ impl NetworkApprovalService {
         self.remove_call(registration_id).await
     }
 
+    async fn finish_call(&self, registration_id: &str) -> Result<(), ToolError> {
+        network_approval_outcome_to_result(self.finish_call_outcome(registration_id).await)
+    }
+
     pub(crate) async fn record_blocked_request(&self, blocked: BlockedRequest) {
         let Some(message) = denied_network_policy_message(&blocked) else {
             return;
@@ -356,8 +375,8 @@ impl NetworkApprovalService {
         let active_turn = session.active_turn.lock().await;
         active_turn
             .as_ref()
-            .and_then(|turn| turn.tasks.first())
-            .map(|(_, task)| Arc::clone(&task.turn_context))
+            .and_then(|turn| turn.task.as_ref())
+            .map(|task| Arc::clone(&task.turn_context))
     }
 
     fn format_network_target(protocol: &str, host: &str, port: u16) -> String {
@@ -505,7 +524,9 @@ impl NetworkApprovalService {
                     turn_context.as_ref(),
                     guardian_approval_id,
                     /*approval_id*/ None,
+                    /*environment_id*/ None,
                     prompt_command,
+                    #[allow(deprecated)]
                     turn_context.cwd.clone(),
                     Some(prompt_reason),
                     Some(network_approval_context.clone()),
@@ -688,6 +709,7 @@ pub(crate) async fn begin_network_approval(
 ) -> Option<ActiveNetworkApproval> {
     let NetworkApprovalSpec {
         network,
+        mode,
         trigger,
         command,
     } = spec?;
@@ -711,8 +733,24 @@ pub(crate) async fn begin_network_approval(
 
     Some(ActiveNetworkApproval {
         registration_id: Some(registration_id),
+        mode,
         cancellation_token,
     })
+}
+
+pub(crate) async fn finish_immediate_network_approval(
+    session: &Session,
+    active: ActiveNetworkApproval,
+) -> Result<(), ToolError> {
+    let Some(registration_id) = active.registration_id.as_deref() else {
+        return Ok(());
+    };
+
+    session
+        .services
+        .network_approval
+        .finish_call(registration_id)
+        .await
 }
 
 pub(crate) async fn finish_deferred_network_approval(

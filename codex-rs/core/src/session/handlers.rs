@@ -4,6 +4,7 @@ use crate::realtime_conversation::handle_speech as handle_realtime_conversation_
 use crate::realtime_conversation::handle_start as handle_realtime_conversation_start;
 use crate::realtime_conversation::handle_text as handle_realtime_conversation_text;
 use async_channel::Receiver;
+use codex_otel::set_parent_from_w3c_trace_context;
 use codex_protocol::protocol::Submission;
 use tracing::Instrument;
 use tracing::debug_span;
@@ -225,7 +226,6 @@ pub(super) async fn user_input_or_turn_inner(
             /*expected_turn_id*/ None,
             client_user_message_id.clone(),
             responsesapi_client_metadata.clone(),
-            steer_id,
         )
         .await
     {
@@ -661,7 +661,7 @@ pub async fn shutdown(sess: &Arc<Session>, sub_id: String) -> bool {
     sess.deliver_event_raw(event).await;
     sess.services
         .rollout_thread_trace
-        .record_ended(crate::rollout_trace::RolloutStatus::Completed);
+        .record_ended(codex_rollout_trace::RolloutStatus::Completed);
     true
 }
 
@@ -915,5 +915,13 @@ pub(super) fn submission_dispatch_span(sub: &Submission) -> tracing::Span {
             codex.op = op_name
         ),
     };
+    if let Some(trace) = sub.trace.as_ref()
+        && !set_parent_from_w3c_trace_context(&dispatch_span, trace)
+    {
+        warn!(
+            submission.id = sub.id.as_str(),
+            "ignoring invalid submission trace carrier"
+        );
+    }
     dispatch_span
 }

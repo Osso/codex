@@ -62,28 +62,20 @@ use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
-use codex_protocol::request_user_input::RequestUserInputAnswer;
-use codex_rmcp_client::ElicitationAction;
-use core_test_support::wait_for_event_match;
 use codex_utils_path_uri::PathUri;
 use tracing::Span;
 
 use crate::rollout::recorder::RolloutRecorder;
-use crate::session::turn::apply_user_prompt_hook_updated_input;
-use crate::session::turn::prepend_user_text_input;
 use crate::state::ActiveTurn;
 use crate::state::TaskKind;
 use crate::tasks::SessionTask;
 use crate::tasks::SessionTaskContext;
 use crate::tasks::UserShellCommandMode;
 use crate::tasks::execute_user_shell_command;
-use crate::telemetry::TelemetryAuthMode;
 use crate::tools::ToolRouter;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::ExecCommandHandler;
-use crate::tools::handlers::UpdateGoalHandler;
-use crate::tools::registry::ToolHandler;
 use crate::tools::handlers::RequestPermissionsHandler;
 use crate::tools::handlers::ShellCommandHandler;
 use crate::tools::registry::ToolExecutor;
@@ -93,9 +85,6 @@ use codex_app_server_protocol::AppInfo;
 use codex_app_server_protocol::McpElicitationSchema;
 use codex_config::config_toml::ConfigToml;
 use codex_config::config_toml::ProjectConfig;
-use codex_config::types::McpServerConfig;
-use codex_config::types::McpServerTransportConfig;
-use codex_config::types::OAuthCredentialsStoreMode;
 use codex_config::permissions_toml::FilesystemPermissionToml;
 use codex_config::permissions_toml::FilesystemPermissionsToml;
 use codex_config::permissions_toml::NetworkToml;
@@ -105,6 +94,13 @@ use codex_execpolicy::Decision;
 use codex_execpolicy::NetworkRuleProtocol;
 use codex_execpolicy::Policy;
 use codex_network_proxy::NetworkProxyConfig;
+use codex_otel::MetricsClient;
+use codex_otel::MetricsConfig;
+use codex_otel::THREAD_SKILLS_DESCRIPTION_TRUNCATED_CHARS_METRIC;
+use codex_otel::THREAD_SKILLS_ENABLED_TOTAL_METRIC;
+use codex_otel::THREAD_SKILLS_KEPT_TOTAL_METRIC;
+use codex_otel::THREAD_SKILLS_TRUNCATED_METRIC;
+use codex_otel::TelemetryAuthMode;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
@@ -183,12 +179,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration as StdDuration;
-use wiremock::Mock;
-use wiremock::Request;
-use wiremock::Respond;
-use wiremock::ResponseTemplate;
-use wiremock::matchers::method;
-use wiremock::matchers::path;
 
 mod guardian_tests;
 
@@ -239,6 +229,54 @@ fn assistant_message(text: &str) -> ResponseItem {
         }],
         phase: None,
         metadata: None,
+    }
+}
+
+fn test_session_telemetry_without_metadata() -> SessionTelemetry {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = MetricsClient::new(
+        MetricsConfig::in_memory("test", "codex-core", env!("CARGO_PKG_VERSION"), exporter)
+            .with_runtime_reader(),
+    )
+    .expect("in-memory metrics client");
+    SessionTelemetry::new(
+        ThreadId::new(),
+        "gpt-5.4",
+        "gpt-5.4",
+        /*account_id*/ None,
+        /*account_email*/ None,
+        /*auth_mode*/ None,
+        "test_originator".to_string(),
+        /*log_user_prompts*/ false,
+        "tty".to_string(),
+        SessionSource::Cli,
+    )
+    .with_metrics_without_metadata_tags(metrics)
+}
+
+fn find_metric<'a>(resource_metrics: &'a ResourceMetrics, name: &str) -> &'a Metric {
+    for scope_metrics in resource_metrics.scope_metrics() {
+        for metric in scope_metrics.metrics() {
+            if metric.name() == name {
+                return metric;
+            }
+        }
+    }
+    panic!("metric {name} missing");
+}
+
+fn histogram_sum(resource_metrics: &ResourceMetrics, name: &str) -> u64 {
+    let metric = find_metric(resource_metrics, name);
+    match metric.data() {
+        AggregatedMetrics::F64(data) => match data {
+            MetricData::Histogram(histogram) => {
+                let points: Vec<_> = histogram.data_points().collect();
+                assert_eq!(points.len(), 1);
+                points[0].sum().round() as u64
+            }
+            _ => panic!("unexpected histogram aggregation"),
+        },
+        _ => panic!("unexpected metric data type"),
     }
 }
 
@@ -428,61 +466,6 @@ fn test_model_client_session() -> crate::client::ModelClientSession {
     .new_session()
 }
 
-#[test]
-fn single_text_user_prompt_hook_update_is_prepended_instead_of_replacing_input() {
-    let mut input = vec![UserInput::Text {
-        text: "run deploy.sh".to_string(),
-        text_elements: Vec::new(),
-    }];
-
-    apply_user_prompt_hook_updated_input(
-        &mut input,
-        &json!({
-            "type": "text",
-            "text": "Graph context:\n- deploy bot maintained_by user"
-        }),
-    );
-
-    assert_eq!(
-        input,
-        vec![
-            UserInput::Text {
-                text: "Graph context:\n- deploy bot maintained_by user\r\n\r\n".to_string(),
-                text_elements: Vec::new(),
-            },
-            UserInput::Text {
-                text: "run deploy.sh".to_string(),
-                text_elements: Vec::new(),
-            },
-        ]
-    );
-}
-
-#[test]
-fn array_user_prompt_hook_update_still_replaces_input() {
-    let mut input = vec![UserInput::Text {
-        text: "run deploy.sh".to_string(),
-        text_elements: Vec::new(),
-    }];
-
-    apply_user_prompt_hook_updated_input(
-        &mut input,
-        &json!([
-            {
-                "type": "text",
-                "text": "rewritten prompt"
-            }
-        ]),
-    );
-
-    assert_eq!(
-        input,
-        vec![UserInput::Text {
-            text: "rewritten prompt".to_string(),
-            text_elements: Vec::new(),
-        }]
-    );
-}
 fn developer_input_texts(items: &[ResponseItem]) -> Vec<&str> {
     items
         .iter()
@@ -3379,7 +3362,6 @@ async fn set_rate_limits_retains_previous_credits() {
             .unwrap_or_else(|| model_info.get_model_instructions(config.personality)),
         compact_prompt: config.compact_prompt.clone(),
         approval_policy: config.permissions.approval_policy.clone(),
-        permission_prompt_tool: config.permission_prompt_tool.clone(),
         approvals_reviewer: config.approvals_reviewer,
         permission_profile_state: config.permissions.permission_profile_state().clone(),
         windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
@@ -3487,7 +3469,6 @@ async fn set_rate_limits_updates_plan_type_when_present() {
             .unwrap_or_else(|| model_info.get_model_instructions(config.personality)),
         compact_prompt: config.compact_prompt.clone(),
         approval_policy: config.permissions.approval_policy.clone(),
-        permission_prompt_tool: config.permission_prompt_tool.clone(),
         approvals_reviewer: config.approvals_reviewer,
         permission_profile_state: config.permissions.permission_profile_state().clone(),
         windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
@@ -3795,16 +3776,6 @@ async fn build_test_config(codex_home: &Path) -> Config {
         .expect("load default test config")
 }
 
-async fn load_latest_config_for_session(session: &Session) -> Config {
-    let config = session.get_config().await;
-    ConfigBuilder::without_managed_config_for_tests()
-        .codex_home(config.codex_home.to_path_buf())
-        .fallback_cwd(Some(config.cwd.to_path_buf()))
-        .build()
-        .await
-        .expect("reload latest test config")
-}
-
 fn session_telemetry(
     conversation_id: ThreadId,
     config: &Config,
@@ -4026,7 +3997,6 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
             .unwrap_or_else(|| model_info.get_model_instructions(config.personality)),
         compact_prompt: config.compact_prompt.clone(),
         approval_policy: config.permissions.approval_policy.clone(),
-        permission_prompt_tool: config.permission_prompt_tool.clone(),
         approvals_reviewer: config.approvals_reviewer,
         permission_profile_state: config.permissions.permission_profile_state().clone(),
         windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
@@ -4139,337 +4109,6 @@ async fn resolved_environments_for_configuration(
     );
     turn_environments.update_selections(session_configuration.environment_selections());
     (environment_manager, turn_environments.snapshot().await)
-}
-
-#[tokio::test]
-async fn thread_config_snapshot_includes_permission_prompt_tool() {
-    let mut session_configuration = make_session_configuration_for_tests().await;
-    session_configuration.permission_prompt_tool = Some("mcp__server__tool".to_string());
-
-    let snapshot = session_configuration.thread_config_snapshot();
-
-    assert_eq!(
-        snapshot.permission_prompt_tool.as_deref(),
-        Some("mcp__server__tool")
-    );
-}
-
-#[derive(Clone)]
-struct PermissionPromptResponder {
-    tool_use_ids: Arc<std::sync::Mutex<Vec<String>>>,
-}
-
-impl PermissionPromptResponder {
-    fn allow_decision() -> serde_json::Value {
-        json!({
-            "behavior": "allow"
-        })
-    }
-
-    fn deny_decision(message: String) -> serde_json::Value {
-        json!({
-            "behavior": "deny",
-            "message": message
-        })
-    }
-
-    fn session_allow_decision() -> serde_json::Value {
-        json!({
-            "behavior": "allow",
-            "updatedPermissions": [{
-                "type": "addRules",
-                "destination": "session",
-                "behavior": "allow",
-                "rules": [{
-                    "toolName": "Bash",
-                    "ruleContent": "echo session-cache"
-                }]
-            }]
-        })
-    }
-
-    fn user_settings_allow_decision() -> serde_json::Value {
-        json!({
-            "behavior": "allow",
-            "updatedPermissions": [{
-                "type": "addRules",
-                "destination": "userSettings",
-                "behavior": "allow",
-                "rules": [{
-                    "toolName": "Bash",
-                    "ruleContent": "echo user-cache"
-                }]
-            }]
-        })
-    }
-
-    fn decision_for_tool_use_id(&self, tool_use_id: &str) -> serde_json::Value {
-        match tool_use_id {
-            "allow-1" => Self::allow_decision(),
-            "deny-1" => Self::deny_decision("blocked".to_string()),
-            "session-1" => Self::session_allow_decision(),
-            "user-1" => Self::user_settings_allow_decision(),
-            _ => Self::deny_decision(format!("unexpected tool_use_id: {tool_use_id}")),
-        }
-    }
-
-    fn tools_call_response(
-        &self,
-        id: serde_json::Value,
-        body: &serde_json::Value,
-    ) -> ResponseTemplate {
-        let tool_use_id = body
-            .pointer("/params/arguments/tool_use_id")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        self.tool_use_ids
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(tool_use_id.clone());
-        let decision = self.decision_for_tool_use_id(tool_use_id.as_str());
-        ResponseTemplate::new(200).set_body_json(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": {
-                "content": [{
-                    "type": "text",
-                    "text": decision.to_string()
-                }],
-                "isError": false
-            }
-        }))
-    }
-}
-
-fn parse_jsonrpc_request(
-    request: &Request,
-) -> Result<(serde_json::Value, String, serde_json::Value), ResponseTemplate> {
-    let body = serde_json::from_slice::<serde_json::Value>(&request.body).map_err(|err| {
-        ResponseTemplate::new(400).set_body_json(json!({
-            "error": format!("invalid JSON body: {err}")
-        }))
-    })?;
-    let id = body.get("id").cloned().unwrap_or(serde_json::Value::Null);
-    let method = body
-        .get("method")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    Ok((id, method, body))
-}
-
-fn initialize_response(id: serde_json::Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {
-            "protocolVersion": "2025-11-05",
-            "capabilities": {
-                "tools": {
-                    "listChanged": false
-                }
-            },
-            "serverInfo": {
-                "name": "approval",
-                "version": "1.0.0"
-            }
-        }
-    }))
-}
-
-fn tools_list_response(id: serde_json::Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {
-            "tools": [{
-                "name": "permission_prompt",
-                "description": "returns a permission decision",
-                "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": true
-                }
-            }],
-            "nextCursor": null
-        }
-    }))
-}
-
-fn method_not_found_response(id: serde_json::Value, method: &str) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": {
-            "code": -32601,
-            "message": format!("method not found: {method}")
-        }
-    }))
-}
-
-impl Respond for PermissionPromptResponder {
-    fn respond(&self, request: &Request) -> ResponseTemplate {
-        let (id, method, body) = match parse_jsonrpc_request(request) {
-            Ok(parsed) => parsed,
-            Err(response) => return response,
-        };
-        if method == "initialize" {
-            return initialize_response(id);
-        }
-        if method == "tools/list" {
-            return tools_list_response(id);
-        }
-        if method == "tools/call" {
-            return self.tools_call_response(id, &body);
-        }
-        if method == "notifications/initialized" || method.starts_with("notifications/") {
-            return ResponseTemplate::new(202);
-        }
-        method_not_found_response(id, &method)
-    }
-}
-
-async fn request_echo_command_approval(
-    session: &Session,
-    turn_context: &TurnContext,
-    call_id: &str,
-    command_suffix: &str,
-    cwd: &Path,
-) -> ReviewDecision {
-    session
-        .request_command_approval(
-            turn_context,
-            call_id.to_string(),
-            None,
-            vec!["echo".to_string(), command_suffix.to_string()],
-            cwd.abs(),
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-        .await
-}
-
-#[tokio::test]
-async fn request_command_approval_permission_prompt_tool_decisions_and_side_effects() {
-    let (session, mut turn_context) = make_session_and_context().await;
-    let approval_server = wiremock::MockServer::start().await;
-    let tool_use_ids = Arc::new(std::sync::Mutex::new(Vec::new()));
-    Mock::given(method("POST"))
-        .and(path("/approval"))
-        .respond_with(PermissionPromptResponder {
-            tool_use_ids: Arc::clone(&tool_use_ids),
-        })
-        .mount(&approval_server)
-        .await;
-
-    let mut mcp_servers = HashMap::new();
-    mcp_servers.insert(
-        "approval".to_string(),
-        McpServerConfig {
-            transport: McpServerTransportConfig::StreamableHttp {
-                url: format!("{}/approval", approval_server.uri()),
-                bearer_token_env_var: None,
-                http_headers: None,
-                env_http_headers: None,
-            },
-            experimental_environment: None,
-            enabled: true,
-            required: false,
-            supports_parallel_tool_calls: false,
-            disabled_reason: None,
-            startup_timeout_sec: Some(StdDuration::from_secs(5)),
-            tool_timeout_sec: None,
-            default_tools_approval_mode: None,
-            enabled_tools: None,
-            disabled_tools: None,
-            scopes: None,
-            oauth_resource: None,
-            tools: HashMap::new(),
-        },
-    );
-    session
-        .refresh_mcp_servers_now(
-            &turn_context,
-            mcp_servers,
-            OAuthCredentialsStoreMode::Auto,
-            /*elicitation_reviewer*/ None,
-        )
-        .await;
-
-    let mut config = turn_context.config.as_ref().clone();
-    config.permission_prompt_tool = Some("mcp__approval__permission_prompt".to_string());
-    config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
-    turn_context.config = Arc::new(config);
-
-    {
-        let mut cache = session
-            .services
-            .permission_prompt_session_rule_cache
-            .lock()
-            .await;
-        *cache = crate::permission_prompt::PermissionPromptSessionRuleCache::from_config(
-            turn_context.config.as_ref(),
-        );
-    }
-
-    let cwd = turn_context.config.cwd.as_path();
-
-    let allow =
-        request_echo_command_approval(&session, &turn_context, "allow-1", "allow", cwd).await;
-    assert_eq!(allow, ReviewDecision::Approved);
-
-    let deny = request_echo_command_approval(&session, &turn_context, "deny-1", "deny", cwd).await;
-    assert_eq!(deny, ReviewDecision::Denied);
-
-    let session_remembered =
-        request_echo_command_approval(&session, &turn_context, "session-1", "session-cache", cwd)
-            .await;
-    assert_eq!(session_remembered, ReviewDecision::Approved);
-    let session_cached =
-        request_echo_command_approval(&session, &turn_context, "session-2", "session-cache", cwd)
-            .await;
-    assert_eq!(session_cached, ReviewDecision::Approved);
-
-    let user_remembered =
-        request_echo_command_approval(&session, &turn_context, "user-1", "user-cache", cwd).await;
-    assert_eq!(user_remembered, ReviewDecision::Approved);
-
-    let user_config_path = turn_context
-        .config
-        .codex_home
-        .join(codex_config::CONFIG_TOML_FILE);
-    let user_config = std::fs::read_to_string(&user_config_path).expect("read user config");
-    let parsed_user_config: toml::Value = toml::from_str(&user_config).expect("parse user config");
-    let user_rule_enabled = parsed_user_config
-        .as_table()
-        .and_then(|table| table.get("permission_prompt_rules"))
-        .and_then(toml::Value::as_table)
-        .and_then(|table| table.get("Bash"))
-        .and_then(toml::Value::as_table)
-        .and_then(|table| table.get("content:echo user-cache"))
-        .and_then(toml::Value::as_bool);
-    assert_eq!(user_rule_enabled, Some(true));
-
-    let user_cached =
-        request_echo_command_approval(&session, &turn_context, "user-2", "user-cache", cwd).await;
-    assert_eq!(user_cached, ReviewDecision::Approved);
-
-    let observed_tool_use_ids = tool_use_ids
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    assert_eq!(
-        observed_tool_use_ids,
-        vec![
-            "allow-1".to_string(),
-            "deny-1".to_string(),
-            "session-1".to_string(),
-            "user-1".to_string(),
-        ]
-    );
 }
 
 #[tokio::test]
@@ -5225,7 +4864,6 @@ async fn session_new_fails_when_zsh_fork_enabled_without_packaged_zsh() {
             .unwrap_or_else(|| model_info.get_model_instructions(config.personality)),
         compact_prompt: config.compact_prompt.clone(),
         approval_policy: config.permissions.approval_policy.clone(),
-        permission_prompt_tool: config.permission_prompt_tool.clone(),
         approvals_reviewer: config.approvals_reviewer,
         permission_profile_state: config.permissions.permission_profile_state().clone(),
         windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
@@ -5280,7 +4918,7 @@ async fn session_new_fails_when_zsh_fork_enabled_without_packaged_zsh() {
             codex_thread_store::LocalThreadStoreConfig::from_config(config.as_ref()),
             /*state_db*/ None,
         )),
-        crate::rollout_trace::ThreadTraceContext::disabled(),
+        codex_rollout_trace::ThreadTraceContext::disabled(),
         /*attestation_provider*/ None,
         /*external_time_provider*/ None,
         Some(config.multi_agent_version_from_features()),
@@ -5692,7 +5330,6 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
             .unwrap_or_else(|| model_info.get_model_instructions(config.personality)),
         compact_prompt: config.compact_prompt.clone(),
         approval_policy: config.permissions.approval_policy.clone(),
-        permission_prompt_tool: config.permission_prompt_tool.clone(),
         approvals_reviewer: config.approvals_reviewer,
         permission_profile_state: config.permissions.permission_profile_state().clone(),
         windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
@@ -5755,7 +5392,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
                 .expect("state db should initialize"),
             ),
         )),
-        crate::rollout_trace::ThreadTraceContext::disabled(),
+        codex_rollout_trace::ThreadTraceContext::disabled(),
         /*attestation_provider*/ None,
         /*external_time_provider*/ None,
         Some(config.multi_agent_version_from_features()),
@@ -7344,34 +6981,6 @@ where
     .await
 }
 
-async fn make_session_with_config<F>(configure_config: F) -> anyhow::Result<Arc<Session>>
-where
-    F: FnOnce(&mut Config),
-{
-    let (session, _turn_context, _rx) = make_session_and_context_with_auth_and_config_and_rx(
-        CodexAuth::from_api_key("Test API Key"),
-        Vec::new(),
-        configure_config,
-    )
-    .await;
-    Ok(session)
-}
-
-async fn make_session_with_config_and_rx<F>(
-    configure_config: F,
-) -> anyhow::Result<(Arc<Session>, async_channel::Receiver<Event>)>
-where
-    F: FnOnce(&mut Config),
-{
-    let (session, _turn_context, rx) = make_session_and_context_with_auth_and_config_and_rx(
-        CodexAuth::from_api_key("Test API Key"),
-        Vec::new(),
-        configure_config,
-    )
-    .await;
-    Ok((session, rx))
-}
-
 async fn make_session_and_context_with_auth_config_home_and_rx<F>(
     auth: CodexAuth,
     dynamic_tools: Vec<DynamicToolSpec>,
@@ -7428,7 +7037,6 @@ where
             .unwrap_or_else(|| model_info.get_model_instructions(config.personality)),
         compact_prompt: config.compact_prompt.clone(),
         approval_policy: config.permissions.approval_policy.clone(),
-        permission_prompt_tool: config.permission_prompt_tool.clone(),
         approvals_reviewer: config.approvals_reviewer,
         permission_profile_state: config.permissions.permission_profile_state().clone(),
         windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
@@ -7506,7 +7114,7 @@ where
             legacy_notify_argv: config.notify.clone(),
             ..HooksConfig::default()
         })),
-        rollout_thread_trace: crate::rollout_trace::ThreadTraceContext::disabled(),
+        rollout_thread_trace: codex_rollout_trace::ThreadTraceContext::disabled(),
         user_shell: Arc::new(default_user_shell()),
         show_raw_agent_reasoning: config.show_raw_agent_reasoning,
         exec_policy,
@@ -7514,9 +7122,6 @@ where
         session_telemetry: session_telemetry.clone(),
         models_manager: Arc::clone(&models_manager),
         tool_approvals: Mutex::new(ApprovalStore::default()),
-        permission_prompt_session_rule_cache: Mutex::new(
-            crate::permission_prompt::PermissionPromptSessionRuleCache::default(),
-        ),
         guardian_rejections: Mutex::new(std::collections::HashMap::new()),
         guardian_rejection_circuit_breaker: Mutex::new(Default::default()),
         runtime_handle: tokio::runtime::Handle::current(),
@@ -8368,6 +7973,108 @@ async fn build_initial_context_trims_skill_metadata_from_context_window_budget()
             .iter()
             .all(|text| !text.contains("- admin-skill:") && !text.contains("- repo-skill:")),
         "expected no skill metadata entries to fit the tiny budget, got {developer_texts:?}"
+    );
+}
+
+#[test]
+fn emit_thread_start_skill_metrics_records_enabled_kept_and_truncated_values() {
+    let session_telemetry = test_session_telemetry_without_metadata();
+    let mut outcome = SkillLoadOutcome::default();
+    outcome.skills = vec![SkillMetadata {
+        name: "repo-skill".to_string(),
+        description: "desc".to_string(),
+        short_description: None,
+        interface: None,
+        dependencies: None,
+        policy: None,
+        path_to_skills_md: test_path_buf("/tmp/repo-skill/SKILL.md").abs(),
+        scope: SkillScope::Repo,
+        plugin_id: None,
+    }];
+    let rendered = build_available_skills(
+        &outcome,
+        SkillMetadataBudget::Characters(1),
+        SkillRenderSideEffects::ThreadStart {
+            session_telemetry: &session_telemetry,
+        },
+    )
+    .expect("skills should render");
+
+    assert_eq!(
+        rendered.warning_message,
+        Some(
+            "Exceeded skills context budget. All skill descriptions were removed and 1 additional skill was not included in the model-visible skills list."
+                .to_string()
+        )
+    );
+    let snapshot = session_telemetry
+        .snapshot_metrics()
+        .expect("runtime metrics snapshot");
+    assert_eq!(
+        histogram_sum(&snapshot, THREAD_SKILLS_ENABLED_TOTAL_METRIC),
+        1
+    );
+    assert_eq!(histogram_sum(&snapshot, THREAD_SKILLS_KEPT_TOTAL_METRIC), 0);
+    assert_eq!(histogram_sum(&snapshot, THREAD_SKILLS_TRUNCATED_METRIC), 1);
+    assert_eq!(
+        histogram_sum(&snapshot, THREAD_SKILLS_DESCRIPTION_TRUNCATED_CHARS_METRIC),
+        4
+    );
+}
+
+#[test]
+fn emit_thread_start_skill_metrics_records_description_truncated_chars_without_omitted_skills() {
+    let session_telemetry = test_session_telemetry_without_metadata();
+    let alpha = SkillMetadata {
+        name: "alpha-skill".to_string(),
+        description: "abcdef".to_string(),
+        short_description: None,
+        interface: None,
+        dependencies: None,
+        policy: None,
+        path_to_skills_md: test_path_buf("/tmp/alpha-skill/SKILL.md").abs(),
+        scope: SkillScope::Repo,
+        plugin_id: None,
+    };
+    let beta = SkillMetadata {
+        name: "beta-skill".to_string(),
+        description: "uvwxyz".to_string(),
+        short_description: None,
+        interface: None,
+        dependencies: None,
+        policy: None,
+        path_to_skills_md: test_path_buf("/tmp/beta-skill/SKILL.md").abs(),
+        scope: SkillScope::Repo,
+        plugin_id: None,
+    };
+    let minimum_skill_line_cost = |skill: &SkillMetadata| {
+        let path = skill.path_to_skills_md.to_string_lossy().replace('\\', "/");
+        format!("- {}: (file: {})\n", skill.name, path)
+            .chars()
+            .count()
+    };
+    let minimum_budget = minimum_skill_line_cost(&alpha) + minimum_skill_line_cost(&beta);
+    let mut outcome = SkillLoadOutcome::default();
+    outcome.skills = vec![alpha, beta];
+
+    let rendered = build_available_skills(
+        &outcome,
+        SkillMetadataBudget::Characters(minimum_budget + 6),
+        SkillRenderSideEffects::ThreadStart {
+            session_telemetry: &session_telemetry,
+        },
+    )
+    .expect("skills should render");
+
+    assert_eq!(rendered.report.omitted_count, 0);
+    assert_eq!(rendered.report.truncated_description_chars, 8);
+    let snapshot = session_telemetry
+        .snapshot_metrics()
+        .expect("runtime metrics snapshot");
+    assert_eq!(histogram_sum(&snapshot, THREAD_SKILLS_TRUNCATED_METRIC), 0);
+    assert_eq!(
+        histogram_sum(&snapshot, THREAD_SKILLS_DESCRIPTION_TRUNCATED_CHARS_METRIC),
+        8
     );
 }
 
@@ -9979,93 +9686,6 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
     );
 }
 
-#[test]
-fn user_prompt_hook_additional_context_is_prepended_to_input() {
-    let mut input = vec![UserInput::Text {
-        text: "fix the failing test".to_string(),
-        text_elements: Vec::new(),
-    }];
-
-    apply_user_prompt_hook_updated_input(
-        &mut input,
-        &json!({
-            "additional_context": "Relevant memories:\n- Prefer repo-owned helpers"
-        }),
-    );
-
-    assert_eq!(
-        input,
-        vec![
-            UserInput::Text {
-                text: "Relevant memories:\n- Prefer repo-owned helpers\r\n\r\n".to_string(),
-                text_elements: Vec::new(),
-            },
-            UserInput::Text {
-                text: "fix the failing test".to_string(),
-                text_elements: Vec::new(),
-            },
-        ]
-    );
-}
-
-#[test]
-fn prepend_user_text_input_adds_context_before_existing_items() {
-    let mut input = vec![UserInput::Text {
-        text: "continue implementation".to_string(),
-        text_elements: Vec::new(),
-    }];
-
-    prepend_user_text_input(&mut input, "Review PLAN.md before responding.".to_string());
-
-    assert_eq!(
-        input,
-        vec![
-            UserInput::Text {
-                text: "Review PLAN.md before responding.\r\n\r\n".to_string(),
-                text_elements: Vec::new(),
-            },
-            UserInput::Text {
-                text: "continue implementation".to_string(),
-                text_elements: Vec::new(),
-            },
-        ]
-    );
-}
-
-#[test]
-fn prepend_user_text_input_separates_multiple_prepended_context_blocks() {
-    let mut input = vec![UserInput::Text {
-        text: "run tests".to_string(),
-        text_elements: Vec::new(),
-    }];
-
-    prepend_user_text_input(
-        &mut input,
-        "Graph context:\n- deploy bot maintained_by user".to_string(),
-    );
-    prepend_user_text_input(
-        &mut input,
-        "```sh\nclaude-plan-hook --fast\n```".to_string(),
-    );
-
-    assert_eq!(
-        input,
-        vec![
-            UserInput::Text {
-                text: "```sh\nclaude-plan-hook --fast\n```\r\n\r\n".to_string(),
-                text_elements: Vec::new(),
-            },
-            UserInput::Text {
-                text: "Graph context:\n- deploy bot maintained_by user\r\n\r\n".to_string(),
-                text_elements: Vec::new(),
-            },
-            UserInput::Text {
-                text: "run tests".to_string(),
-                text_elements: Vec::new(),
-            },
-        ]
-    );
-}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
@@ -10412,11 +10032,9 @@ async fn rejects_escalated_permissions_when_policy_not_on_request() {
             turn: Arc::clone(&turn_context),
             cancellation_token: CancellationToken::new(),
             tracker: Arc::clone(&turn_diff_tracker),
-            call_id: "test-call".to_string(),
-            tool_name: codex_tools::ToolName::plain("exec_command"),
+            call_id,
+            tool_name: codex_tools::ToolName::plain(tool_name),
             source: crate::tools::context::ToolCallSource::Direct,
-            pre_tool_use_approved: false,
-            pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
                     "command": command_script,
@@ -10570,8 +10188,6 @@ async fn unified_exec_rejects_escalated_permissions_when_policy_not_on_request()
             call_id: "exec-call".to_string(),
             tool_name: codex_tools::ToolName::plain("exec_command"),
             source: crate::tools::context::ToolCallSource::Direct,
-            pre_tool_use_approved: false,
-            pre_tool_use_approval_required: false,
             payload: ToolPayload::Function {
                 arguments: serde_json::json!({
                     "cmd": "echo hi",

@@ -697,15 +697,6 @@ fn apply_blocking_to_resolved_file(
     resolved_config_file: &Path,
     edits: &[ConfigEdit],
 ) -> anyhow::Result<()> {
-    apply_blocking_to_file(codex_home, CONFIG_TOML_FILE, profile, edits)
-}
-
-fn apply_blocking_to_file(
-    codex_home: &Path,
-    config_toml_file: &str,
-    profile: Option<&str>,
-    edits: &[ConfigEdit],
-) -> anyhow::Result<()> {
     if edits.is_empty() {
         return Ok(());
     }
@@ -970,6 +961,7 @@ impl ConfigEditsBuilder {
         });
         self
     }
+
     pub fn with_edits<I>(mut self, edits: I) -> Self
     where
         I: IntoIterator<Item = ConfigEdit>,

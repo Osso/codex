@@ -269,13 +269,12 @@ impl TurnEnvironmentSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use codex_exec_server::EnvironmentManagerArgs;
     use std::time::Duration;
 
     use codex_exec_server::Environment;
     use codex_exec_server::ExecServerRuntimePaths;
     use codex_exec_server::LOCAL_ENVIRONMENT_ID;
-
+    use codex_exec_server::REMOTE_ENVIRONMENT_ID;
     use codex_protocol::protocol::TurnEnvironmentSelection;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use codex_utils_path_uri::PathUri;
@@ -372,7 +371,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_thread_environment_selections_use_local_id() {
+    async fn default_thread_environment_selections_use_manager_default_id() {
         let cwd = AbsolutePathBuf::current_dir().expect("cwd");
         let cwd_uri = PathUri::from_abs_path(&cwd);
         let manager = EnvironmentManager::create_for_tests(
@@ -391,7 +390,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn toml_default_thread_environment_selections_uses_local_only() {
+    async fn toml_default_thread_environment_selections_include_local_and_remote() {
         let temp_dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             temp_dir.path().join("environments.toml"),

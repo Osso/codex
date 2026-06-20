@@ -61,7 +61,6 @@ pub struct ThreadConfigSnapshot {
     pub model_provider_id: String,
     pub service_tier: Option<String>,
     pub approval_policy: AskForApproval,
-    pub permission_prompt_tool: Option<String>,
     pub approvals_reviewer: ApprovalsReviewer,
     pub permission_profile: PermissionProfile,
     pub active_permission_profile: Option<ActivePermissionProfile>,
@@ -281,22 +280,6 @@ impl CodexThread {
         expected_turn_id: Option<&str>,
         client_user_message_id: Option<String>,
         responsesapi_client_metadata: Option<HashMap<String, String>>,
-    ) -> Result<String, SteerInputError> {
-        self.steer_input_with_id(
-            input,
-            expected_turn_id,
-            responsesapi_client_metadata,
-            /*steer_id*/ None,
-        )
-        .await
-    }
-
-    pub async fn steer_input_with_id(
-        &self,
-        input: Vec<UserInput>,
-        expected_turn_id: Option<&str>,
-        responsesapi_client_metadata: Option<HashMap<String, String>>,
-        steer_id: Option<String>,
     ) -> Result<String, SteerInputError> {
         self.codex
             .steer_input(

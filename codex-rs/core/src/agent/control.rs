@@ -3,8 +3,7 @@ use crate::agent::registry::AgentMetadata;
 use crate::agent::registry::AgentRegistry;
 use crate::agent::role::DEFAULT_ROLE_NAME;
 use crate::agent::role::resolve_role_config;
-use crate::agent::status::agent_status_is_active;
-use crate::agent::status::agent_status_is_terminal;
+use crate::agent::status::is_final;
 use crate::codex_thread::ThreadConfigSnapshot;
 use crate::config::Config;
 use crate::config::RolloutBudgetConfig;
@@ -29,7 +28,6 @@ use codex_protocol::protocol::InitialHistory;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::Op;
-#[cfg(test)]
 use codex_protocol::protocol::ResumedHistory;
 use codex_protocol::protocol::RolloutItem;
 use codex_protocol::protocol::SessionSource;
@@ -41,8 +39,6 @@ use codex_state::DirectionalThreadSpawnEdgeStatus;
 use codex_thread_store::ReadThreadParams;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::collections::HashSet;
-#[cfg(test)]
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Weak;
@@ -207,7 +203,6 @@ impl AgentControl {
     }
 
     /// Interrupt the current task for an existing agent thread.
-    #[cfg(test)]
     pub(crate) async fn interrupt_agent(&self, agent_id: ThreadId) -> CodexResult<String> {
         let state = self.upgrade()?;
         self.handle_thread_request_result(
@@ -345,7 +340,6 @@ impl AgentControl {
         path_prefix: Option<&str>,
     ) -> CodexResult<Vec<ListedAgent>> {
         let state = self.upgrade()?;
-        self.release_missing_registered_agents(&state).await;
         let resolved_prefix = path_prefix
             .map(|prefix| {
                 current_session_source
@@ -356,8 +350,8 @@ impl AgentControl {
             })
             .transpose()?;
 
-        let mut registered_agents = self.state.registered_non_root_agents();
-        registered_agents.sort_by(|left, right| {
+        let mut live_agents = self.state.live_agents();
+        live_agents.sort_by(|left, right| {
             left.agent_path
                 .as_deref()
                 .unwrap_or_default()
@@ -371,7 +365,7 @@ impl AgentControl {
         });
 
         let root_path = AgentPath::root();
-        let mut agents = Vec::with_capacity(registered_agents.len().saturating_add(1));
+        let mut agents = Vec::with_capacity(live_agents.len().saturating_add(1));
         if resolved_prefix
             .as_ref()
             .is_none_or(|prefix| agent_matches_prefix(Some(&root_path), prefix))
@@ -385,7 +379,7 @@ impl AgentControl {
             });
         }
 
-        for metadata in registered_agents {
+        for metadata in live_agents {
             let Some(thread_id) = metadata.agent_id else {
                 continue;
             };
@@ -396,8 +390,7 @@ impl AgentControl {
                 continue;
             }
 
-            let Some(thread) = state.get_thread(thread_id).await.ok() else {
-                self.state.release_spawned_thread(thread_id);
+            let Ok(thread) = state.get_thread(thread_id).await else {
                 continue;
             };
             let agent_name = metadata
@@ -405,64 +398,11 @@ impl AgentControl {
                 .as_ref()
                 .map(ToString::to_string)
                 .unwrap_or_else(|| thread_id.to_string());
-            let agent_status = thread.agent_status().await;
-            match self.reap_terminal_agent(thread_id, &agent_status).await {
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err(err) => {
-                    warn!("failed to reap final listed agent {thread_id}: {err}");
-                    continue;
-                }
-            }
             let last_task_message = metadata.last_task_message.clone();
             agents.push(ListedAgent {
                 agent_name,
-                agent_status,
+                agent_status: thread.agent_status().await,
                 last_task_message,
-            });
-        }
-
-        Ok(agents)
-    }
-
-    pub(crate) async fn listed_agent_status_snapshot(
-        &self,
-        current_session_source: &SessionSource,
-        path_prefix: Option<&str>,
-    ) -> CodexResult<Vec<LiveAgent>> {
-        let state = self.upgrade()?;
-        self.release_missing_registered_agents(&state).await;
-        let resolved_prefix = path_prefix
-            .map(|prefix| {
-                current_session_source
-                    .get_agent_path()
-                    .unwrap_or_else(AgentPath::root)
-                    .resolve(prefix)
-                    .map_err(CodexErr::UnsupportedOperation)
-            })
-            .transpose()?;
-        let registered_agents = self.state.registered_non_root_agents();
-        let mut agents = Vec::with_capacity(registered_agents.len());
-
-        for metadata in registered_agents {
-            let Some(thread_id) = metadata.agent_id else {
-                continue;
-            };
-            if resolved_prefix
-                .as_ref()
-                .is_some_and(|prefix| !agent_matches_prefix(metadata.agent_path.as_ref(), prefix))
-            {
-                continue;
-            }
-
-            let Some(thread) = state.get_thread(thread_id).await.ok() else {
-                self.state.release_spawned_thread(thread_id);
-                continue;
-            };
-            agents.push(LiveAgent {
-                thread_id,
-                metadata,
-                status: thread.agent_status().await,
             });
         }
 
@@ -491,7 +431,7 @@ impl AgentControl {
             let status = match control.subscribe_status(child_thread_id).await {
                 Ok(mut status_rx) => {
                     let mut status = status_rx.borrow().clone();
-                    while agent_status_is_active(&status) {
+                    while !is_final(&status) {
                         if status_rx.changed().await.is_err() {
                             status = control.get_status(child_thread_id).await;
                             break;
@@ -502,7 +442,7 @@ impl AgentControl {
                 }
                 Err(_) => control.get_status(child_thread_id).await,
             };
-            if agent_status_is_active(&status) {
+            if !is_final(&status) {
                 return;
             }
 
@@ -571,20 +511,14 @@ impl AgentControl {
             self.state.register_root_thread(parent_thread_id);
         }
         if let Some(agent_path) = agent_path.as_ref() {
-            self.state.reserve_agent_path(agent_path)?;
+            reservation.reserve_agent_path(agent_path)?;
         }
         let candidate_names = spawn::agent_nickname_candidates(config, agent_role.as_deref());
         let candidate_name_refs: Vec<&str> = candidate_names.iter().map(String::as_str).collect();
-        let agent_nickname = self
-            .state
-            .reserve_agent_nickname(&candidate_name_refs, preferred_agent_nickname.as_deref())
-            .ok_or_else(|| {
-                if let Some(agent_path) = agent_path.as_ref() {
-                    self.state.release_reserved_agent_path(agent_path);
-                }
-                CodexErr::UnsupportedOperation("no available agent nicknames".to_string())
-            })?;
-        let agent_nickname = Some(agent_nickname);
+        let agent_nickname = Some(reservation.reserve_agent_nickname_with_preference(
+            &candidate_name_refs,
+            preferred_agent_nickname.as_deref(),
+        )?);
         let session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
             parent_thread_id,
             depth,
@@ -701,15 +635,6 @@ impl AgentControl {
         Ok(children_by_parent)
     }
 
-    async fn release_missing_registered_agents(&self, state: &Arc<ThreadManagerState>) {
-        let live_thread_ids = state
-            .list_thread_ids()
-            .await
-            .into_iter()
-            .collect::<HashSet<_>>();
-        self.state.release_threads_missing_from(&live_thread_ids);
-    }
-
     async fn persist_thread_spawn_edge_for_source(
         &self,
         thread: &crate::CodexThread,
@@ -799,7 +724,6 @@ pub(crate) fn render_input_preview(initial_operation: &Op) -> String {
     }
 }
 
-#[cfg(test)]
 fn last_task_message_from_communication(communication: &InterAgentCommunication) -> Option<String> {
     if communication.encrypted_content.is_some() {
         return None;

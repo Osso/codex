@@ -3,7 +3,6 @@ use crate::config::edit::ConfigEditsBuilder;
 use crate::path_utils::normalize_for_native_workdir;
 use crate::unified_exec::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
 use crate::unified_exec::MIN_EMPTY_YIELD_TIME_MS;
-use codex_config::CloudRequirementsLoader;
 use crate::windows_sandbox::WindowsSandboxLevelExt;
 use crate::windows_sandbox::resolve_windows_sandbox_mode;
 use crate::windows_sandbox::resolve_windows_sandbox_private_desktop;
@@ -148,7 +147,6 @@ mod managed_features;
 mod network_proxy_spec;
 mod otel;
 mod permissions;
-pub(crate) mod rules;
 mod resolved_permission_profile;
 #[cfg(test)]
 mod schema;
@@ -654,10 +652,6 @@ pub struct Config {
     /// ARC.
     pub approvals_reviewer: ApprovalsReviewer,
 
-    /// Optional MCP tool identifier (`mcp__server__tool`) used to prompt for
-    /// approval decisions.
-    pub permission_prompt_tool: Option<String>,
-
     /// enforce_residency means web traffic cannot be routed outside of a
     /// particular geography. HTTP clients should direct their requests
     /// using backend-specific headers or URLs to enforce this.
@@ -769,12 +763,6 @@ pub struct Config {
     /// Syntax highlighting theme override (kebab-case name).
     pub tui_theme: Option<String>,
 
-    /// Foreground color override for bold/strong markdown text.
-    pub tui_strong_color: Option<String>,
-
-    /// Foreground color override for inline code in markdown text.
-    pub tui_code_color: Option<String>,
-
     /// Pet id preselected by the terminal pet picker.
     pub tui_pet: Option<String>,
 
@@ -795,6 +783,7 @@ pub struct Config {
     /// 2. `tui.keymap.global`
     /// 3. built-in defaults
     pub tui_keymap: TuiKeymap,
+
     /// The absolute directory that should be treated as the current working
     /// directory for the session. All relative paths inside the business-logic
     /// layer are resolved against this path.
@@ -1188,7 +1177,7 @@ impl AuthManagerConfig for Config {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct ConfigBuilder {
     codex_home: Option<PathBuf>,
     cli_overrides: Option<Vec<(String, TomlValue)>>,
@@ -1198,20 +1187,6 @@ pub struct ConfigBuilder {
     cloud_config_bundle: CloudConfigBundleLoader,
     thread_config_loader: Option<Arc<dyn ThreadConfigLoader>>,
     fallback_cwd: Option<PathBuf>,
-}
-
-impl Default for ConfigBuilder {
-    fn default() -> Self {
-        Self {
-            codex_home: None,
-            cli_overrides: None,
-            harness_overrides: None,
-            loader_overrides: None,
-            cloud_requirements: None,
-            thread_config_loader: None,
-            fallback_cwd: None,
-        }
-    }
 }
 
 impl ConfigBuilder {
@@ -1546,6 +1521,7 @@ impl Config {
                 .enabled(Feature::SkillMcpDependencyInstall),
             approval_policy: self.permissions.approval_policy.clone(),
             codex_linux_sandbox_exe: self.codex_linux_sandbox_exe.clone(),
+            use_legacy_landlock: self.features.use_legacy_landlock(),
             apps_enabled: self.features.enabled(Feature::Apps),
             prefix_mcp_tool_names: self.prefix_mcp_tool_names(),
             client_elicitation_capability: if self.features.enabled(Feature::AuthElicitation) {
@@ -2374,7 +2350,6 @@ pub struct ConfigOverrides {
     pub review_model: Option<String>,
     pub cwd: Option<PathBuf>,
     pub approval_policy: Option<AskForApproval>,
-    pub permission_prompt_tool: Option<String>,
     pub approvals_reviewer: Option<ApprovalsReviewer>,
     pub sandbox_mode: Option<SandboxMode>,
     pub permission_profile: Option<PermissionProfile>,
@@ -2390,6 +2365,7 @@ pub struct ConfigOverrides {
     pub personality: Option<Personality>,
     pub compact_prompt: Option<String>,
     pub show_raw_agent_reasoning: Option<bool>,
+    pub tools_web_search_request: Option<bool>,
     pub ephemeral: Option<bool>,
     pub bypass_hook_trust: Option<bool>,
     /// Additional directories that should be treated as writable roots for this session.
@@ -2422,6 +2398,12 @@ pub fn resolve_oss_provider(
 fn resolve_web_search_mode(config_toml: &ConfigToml, features: &Features) -> Option<WebSearchMode> {
     if let Some(mode) = config_toml.web_search {
         return Some(mode);
+    }
+    if features.enabled(Feature::WebSearchCached) {
+        return Some(WebSearchMode::Cached);
+    }
+    if features.enabled(Feature::WebSearchRequest) {
+        return Some(WebSearchMode::Live);
     }
     None
 }
@@ -2864,7 +2846,6 @@ impl Config {
             review_model: override_review_model,
             cwd,
             approval_policy: approval_policy_override,
-            permission_prompt_tool: permission_prompt_tool_override,
             approvals_reviewer: approvals_reviewer_override,
             sandbox_mode,
             permission_profile,
@@ -2880,6 +2861,7 @@ impl Config {
             personality,
             compact_prompt,
             show_raw_agent_reasoning,
+            tools_web_search_request: override_tools_web_search_request,
             ephemeral,
             bypass_hook_trust,
             additional_writable_roots,
@@ -3696,7 +3678,6 @@ impl Config {
             explicit_permission_profile_mode,
             custom_permission_profiles,
             approvals_reviewer: constrained_approvals_reviewer.value(),
-            permission_prompt_tool: permission_prompt_tool_override,
             enforce_residency: enforce_residency.value,
             notify: cfg.notify,
             base_instructions,
@@ -4225,40 +4206,6 @@ pub fn find_codex_home() -> std::io::Result<AbsolutePathBuf> {
 /// that the directory exists.
 pub fn log_dir(cfg: &Config) -> std::io::Result<PathBuf> {
     Ok(cfg.log_dir.clone())
-}
-
-/// Derives the effective Windows sandbox level from a fully-resolved [`Config`].
-///
-/// Replaces the removed `WindowsSandboxLevelExt::from_config` trait method.
-pub fn windows_sandbox_level_from_config(config: &Config) -> WindowsSandboxLevel {
-    match config.permissions.windows_sandbox_mode {
-        Some(WindowsSandboxModeToml::Elevated) => WindowsSandboxLevel::Elevated,
-        Some(WindowsSandboxModeToml::Unelevated) => WindowsSandboxLevel::RestrictedToken,
-        None => WindowsSandboxLevel::Disabled,
-    }
-}
-
-fn resolve_windows_sandbox_mode_inline(
-    cfg: &ConfigToml,
-    profile: &ConfigProfile,
-) -> Option<WindowsSandboxModeToml> {
-    profile
-        .windows
-        .as_ref()
-        .and_then(|w| w.sandbox)
-        .or_else(|| cfg.windows.as_ref().and_then(|w| w.sandbox))
-}
-
-fn resolve_windows_sandbox_private_desktop_inline(
-    cfg: &ConfigToml,
-    profile: &ConfigProfile,
-) -> bool {
-    profile
-        .windows
-        .as_ref()
-        .and_then(|w| w.sandbox_private_desktop)
-        .or_else(|| cfg.windows.as_ref().and_then(|w| w.sandbox_private_desktop))
-        .unwrap_or(true)
 }
 
 #[cfg(test)]

@@ -234,17 +234,6 @@ impl SessionState {
         self.startup_prewarm.take()
     }
 
-    pub(crate) fn set_pending_stop_hook_additional_context(
-        &mut self,
-        additional_context: Option<String>,
-    ) {
-        self.pending_stop_hook_additional_context = additional_context;
-    }
-
-    pub(crate) fn take_pending_stop_hook_additional_context(&mut self) -> Option<String> {
-        self.pending_stop_hook_additional_context.take()
-    }
-
     // Adds connector IDs to the active set and returns the merged selection.
     pub(crate) fn merge_connector_selection<I>(&mut self, connector_ids: I) -> HashSet<String>
     where

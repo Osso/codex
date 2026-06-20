@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "rollout-trace",
     "tool-api",
     "analytics",
     "agent-graph-store",
@@ -127,6 +128,7 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+codex-rollout-trace = { path = "rollout-trace" }
 codex-bwrap = { path = "bwrap" }
 codex-backend-openapi-models = { path = "codex-backend-openapi-models" }
 codex-thread-manager-sample = { path = "thread-manager-sample" }

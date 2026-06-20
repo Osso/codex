@@ -1,3 +1,7 @@
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
 use codex_analytics::CompactionTrigger;
 use codex_analytics::HookRunFact;
 use codex_analytics::build_track_events_context;
@@ -15,6 +19,8 @@ use codex_hooks::StopOutcome;
 use codex_hooks::SubagentHookContext;
 use codex_hooks::UserPromptSubmitOutcome;
 use codex_hooks::UserPromptSubmitRequest;
+use codex_otel::HOOK_RUN_DURATION_METRIC;
+use codex_otel::HOOK_RUN_METRIC;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::models::ResponseItem;
@@ -22,20 +28,15 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookCompletedEvent;
-#[cfg(test)]
 use codex_protocol::protocol::HookEventName;
-#[cfg(test)]
 use codex_protocol::protocol::HookRunStatus;
 use codex_protocol::protocol::HookRunSummary;
-#[cfg(test)]
 use codex_protocol::protocol::HookSource;
 use codex_protocol::protocol::HookStartedEvent;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_thread_store::ReadThreadParams;
 use serde_json::Value;
-use std::future::Future;
-use std::sync::Arc;
 use tracing::instrument;
 
 use crate::context::ContextualUserFragment;
@@ -53,11 +54,7 @@ pub(crate) struct HookRuntimeOutcome {
 }
 
 pub(crate) enum PreToolUseHookResult {
-    Continue {
-        approval_granted: bool,
-        approval_required: bool,
-        updated_input: Option<Value>,
-    },
+    Continue { updated_input: Option<Value> },
     Blocked(String),
 }
 
@@ -193,25 +190,17 @@ pub(crate) async fn run_pre_tool_use_hooks(
         should_block,
         block_reason,
         additional_contexts,
-        approval_granted,
-        approval_required,
         updated_input,
     } = hooks.run_pre_tool_use(request).await;
     emit_hook_completed_events(sess, turn_context, hook_events).await;
     record_additional_contexts(sess, turn_context, additional_contexts).await;
 
     if !should_block {
-        return PreToolUseHookResult::Continue {
-            approval_granted,
-            approval_required,
-            updated_input,
-        };
+        return PreToolUseHookResult::Continue { updated_input };
     }
 
     let Some(reason) = block_reason else {
         return PreToolUseHookResult::Continue {
-            approval_granted: false,
-            approval_required: false,
             updated_input: None,
         };
     };
@@ -648,9 +637,26 @@ pub(crate) async fn emit_hook_completed_events(
     completed_events: Vec<HookCompletedEvent>,
 ) {
     for completed in completed_events {
+        emit_hook_completed_metrics(turn_context, &completed);
         track_hook_completed_analytics(sess, turn_context, &completed);
         sess.send_event(turn_context, EventMsg::HookCompleted(completed))
             .await;
+    }
+}
+
+fn emit_hook_completed_metrics(turn_context: &TurnContext, completed: &HookCompletedEvent) {
+    let tags = hook_run_metric_tags(&completed.run);
+    turn_context
+        .session_telemetry
+        .counter(HOOK_RUN_METRIC, /*inc*/ 1, &tags);
+    if let Some(duration_ms) = completed.run.duration_ms
+        && let Ok(duration_ms) = u64::try_from(duration_ms)
+    {
+        turn_context.session_telemetry.record_duration(
+            HOOK_RUN_DURATION_METRIC,
+            Duration::from_millis(duration_ms),
+            &tags,
+        );
     }
 }
 
@@ -688,7 +694,6 @@ fn hook_run_analytics_payload(
     )
 }
 
-#[cfg(test)]
 fn hook_run_metric_tags(run: &HookRunSummary) -> [(&'static str, &'static str); 3] {
     let hook_name = match run.event_name {
         HookEventName::PreToolUse => "PreToolUse",
@@ -732,9 +737,8 @@ fn hook_run_metric_tags(run: &HookRunSummary) -> [(&'static str, &'static str); 
 
 fn hook_permission_mode(turn_context: &TurnContext) -> String {
     match turn_context.approval_policy.value() {
-        AskForApproval::AutoApprove => "bypassPermissions",
-        AskForApproval::Never
-        | AskForApproval::UnlessTrusted
+        AskForApproval::Never => "bypassPermissions",
+        AskForApproval::UnlessTrusted
         | AskForApproval::OnFailure
         | AskForApproval::OnRequest
         | AskForApproval::Granular(_) => "default",
