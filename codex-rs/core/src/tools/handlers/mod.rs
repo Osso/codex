@@ -1,4 +1,6 @@
 pub(crate) mod agent_jobs;
+mod goal;
+pub(crate) mod goal_spec;
 mod unavailable_tool;
 pub(crate) mod agent_jobs_spec;
 pub(crate) mod apply_patch;
