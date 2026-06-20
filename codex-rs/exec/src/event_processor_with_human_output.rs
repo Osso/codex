@@ -259,37 +259,20 @@ impl EventProcessor for EventProcessorWithHumanOutput {
                 CodexStatus::Running
             }
             ServerNotification::HookStarted(notification) => {
-                if let Some(status_message) = notification.run.status_message.as_deref()
-                    && !status_message.trim().is_empty()
-                {
-                    eprintln!(
-                        "{} {}: {}",
-                        "hook:".style(self.bold),
-                        format!("{:?}", notification.run.event_name).style(self.dimmed),
-                        status_message
-                    );
-                }
+                eprintln!(
+                    "{} {}",
+                    "hook:".style(self.bold),
+                    format!("{:?}", notification.run.event_name).style(self.dimmed)
+                );
                 CodexStatus::Running
             }
             ServerNotification::HookCompleted(notification) => {
-                if let Some(status_message) = notification.run.status_message.as_deref()
-                    && !status_message.trim().is_empty()
-                {
-                    eprintln!(
-                        "{} {} {:?}: {}",
-                        "hook:".style(self.bold),
-                        format!("{:?}", notification.run.event_name).style(self.dimmed),
-                        notification.run.status,
-                        status_message
-                    );
-                } else {
-                    eprintln!(
-                        "{} {} {:?}",
-                        "hook:".style(self.bold),
-                        format!("{:?}", notification.run.event_name).style(self.dimmed),
-                        notification.run.status
-                    );
-                }
+                eprintln!(
+                    "{} {} {:?}",
+                    "hook:".style(self.bold),
+                    format!("{:?}", notification.run.event_name).style(self.dimmed),
+                    notification.run.status
+                );
                 CodexStatus::Running
             }
             ServerNotification::ItemStarted(notification) => {

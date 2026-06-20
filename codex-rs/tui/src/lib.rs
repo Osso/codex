@@ -2816,32 +2816,6 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn read_session_cwd_returns_none_without_sqlite_or_rollout_path() -> std::io::Result<()> {
-        let cwd = read_session_cwd(
-            /*state_db_ctx*/ None,
-            ThreadId::new(),
-            /*path*/ None,
-    async fn config_cwd_for_app_server_target_omits_cwd_for_remote_exec_server()
-    -> std::io::Result<()> {
-        let remote_only_cwd = if cfg!(windows) {
-            Path::new(r"C:\definitely\not\local\to\this\test")
-        } else {
-            Path::new("/definitely/not/local/to/this/test")
-        };
-        let target = AppServerTarget::Embedded;
-        let environment_manager = EnvironmentManager::create_for_tests(
-            Some("ws://127.0.0.1:8765".to_string()),
-            Some(ExecServerRuntimePaths::new(
-                std::env::current_exe().expect("current exe"),
-                /*codex_linux_sandbox_exe*/ None,
-            )?),
-        )
-        .await;
-
-        assert_eq!(cwd, None);
-        Ok(())
-    }
 
     #[tokio::test]
     #[serial]
