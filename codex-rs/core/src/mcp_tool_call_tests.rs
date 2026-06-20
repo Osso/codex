@@ -27,11 +27,11 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::GranularApprovalConfig;
 use codex_protocol::protocol::McpInvocation;
 use codex_protocol::protocol::SessionSource;
-use codex_rollout_trace::ThreadStartedTraceMetadata;
-use codex_rollout_trace::ToolDispatchInvocation;
-use codex_rollout_trace::ToolDispatchPayload;
-use codex_rollout_trace::ToolDispatchRequester;
-use codex_rollout_trace::replay_bundle;
+use crate::rollout_trace::ThreadStartedTraceMetadata;
+use crate::rollout_trace::ToolDispatchInvocation;
+use crate::rollout_trace::ToolDispatchPayload;
+use crate::rollout_trace::ToolDispatchRequester;
+use crate::rollout_trace::replay_bundle;
 use codex_utils_path_uri::PathUri;
 use core_test_support::hooks::trusted_config_layer_stack;
 use core_test_support::responses::ev_assistant_message;
@@ -281,7 +281,7 @@ fn attach_trace_bundle(
     root: &Path,
 ) -> anyhow::Result<()> {
     let rollout_thread_trace =
-        codex_rollout_trace::ThreadTraceContext::start_root_in_root_for_test(
+        crate::rollout_trace::ThreadTraceContext::start_root_in_root_for_test(
             root,
             ThreadStartedTraceMetadata {
                 thread_id: session.thread_id.to_string(),

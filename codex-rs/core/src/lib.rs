@@ -19,6 +19,8 @@ pub(crate) mod session;
 pub use responses_metadata::CodexResponsesMetadata;
 pub use session::SteerInputError;
 pub use turn_metadata::detached_memory_responses_metadata;
+mod flags;
+mod unavailable_tool;
 mod codex_thread;
 mod compact_remote;
 mod compact_remote_v2;
