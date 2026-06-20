@@ -16,14 +16,14 @@ fn list_mcp_resources_tool_matches_expected_spec() {
                     (
                         "server".to_string(),
                         JsonSchema::string(Some(
-                                "MCP server name. Omit to list resources from every configured server."
+                                "Optional MCP server name. When omitted, lists resources from every configured server."
                                     .to_string(),
                             ),),
                     ),
                     (
                         "cursor".to_string(),
                         JsonSchema::string(Some(
-                                "Opaque cursor from a previous list_mcp_resources call; omit for the first page."
+                                "Opaque cursor returned by a previous list_mcp_resources call for the same server."
                                     .to_string(),
                             ),),
                     ),
@@ -46,14 +46,14 @@ fn list_mcp_resource_templates_tool_matches_expected_spec() {
                     (
                         "server".to_string(),
                         JsonSchema::string(Some(
-                                "MCP server name. Omit to list resource templates from every configured server."
+                                "Optional MCP server name. When omitted, lists resource templates from all configured servers."
                                     .to_string(),
                             ),),
                     ),
                     (
                         "cursor".to_string(),
                         JsonSchema::string(Some(
-                                "Opaque cursor from a previous list_mcp_resource_templates call; omit for the first page."
+                                "Opaque cursor returned by a previous list_mcp_resource_templates call for the same server."
                                     .to_string(),
                             ),),
                     ),

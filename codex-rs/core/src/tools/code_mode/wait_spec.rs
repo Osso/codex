@@ -12,19 +12,20 @@ pub(crate) fn create_wait_tool() -> ToolSpec {
         (
             "yield_time_ms".to_string(),
             JsonSchema::number(Some(
-                "Wait before yielding more output. Defaults to 10000 ms.".to_string(),
+                "How long to wait (in milliseconds) for more output before yielding again."
+                    .to_string(),
             )),
         ),
         (
             "max_tokens".to_string(),
             JsonSchema::number(Some(
-                "Output token budget for this wait call. Defaults to 10000 tokens.".to_string(),
+                "Maximum number of output tokens to return for this wait call.".to_string(),
             )),
         ),
         (
             "terminate".to_string(),
             JsonSchema::boolean(Some(
-                "True stops the running exec cell; false or omitted waits for output.".to_string(),
+                "Whether to terminate the running exec cell.".to_string(),
             )),
         ),
     ]);
@@ -76,21 +77,20 @@ mod tests {
                         (
                             "max_tokens".to_string(),
                             JsonSchema::number(Some(
-                                "Output token budget for this wait call. Defaults to 10000 tokens."
+                                "Maximum number of output tokens to return for this wait call."
                                     .to_string(),
                             )),
                         ),
                         (
                             "terminate".to_string(),
                             JsonSchema::boolean(Some(
-                                "True stops the running exec cell; false or omitted waits for output."
-                                    .to_string(),
+                                "Whether to terminate the running exec cell.".to_string(),
                             )),
                         ),
                         (
                             "yield_time_ms".to_string(),
                             JsonSchema::number(Some(
-                                "Wait before yielding more output. Defaults to 10000 ms."
+                                "How long to wait (in milliseconds) for more output before yielding again."
                                     .to_string(),
                             )),
                         ),

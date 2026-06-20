@@ -1,7 +1,6 @@
 use super::*;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
-use crate::session::InputQueueActivity;
 use crate::tools::handlers::multi_agents_spec::WaitAgentTimeoutOptions;
 use crate::tools::handlers::multi_agents_spec::create_wait_agent_tool_v2;
 use crate::turn_timing::now_unix_timestamp_ms;
@@ -23,25 +22,22 @@ impl Handler {
     }
 }
 
-impl ToolExecutor<ToolInvocation> for Handler {
+impl ToolHandler for Handler {
+    type Output = WaitAgentResult;
+
     fn tool_name(&self) -> ToolName {
         ToolName::plain("wait_agent")
     }
 
-    fn spec(&self) -> ToolSpec {
-        create_wait_agent_tool_v2(self.options)
+    fn spec(&self) -> Option<ToolSpec> {
+        Some(create_wait_agent_tool_v2(self.options))
     }
 
-    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
-        Box::pin(self.handle_call(invocation))
+    fn matches_kind(&self, payload: &ToolPayload) -> bool {
+        matches!(payload, ToolPayload::Function { .. })
     }
-}
 
-impl Handler {
-    async fn handle_call(
-        &self,
-        invocation: ToolInvocation,
-    ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
+    async fn handle(&self, invocation: ToolInvocation) -> Result<Self::Output, FunctionCallError> {
         let ToolInvocation {
             session,
             turn,
@@ -58,14 +54,7 @@ impl Handler {
             .clamp(1, MAX_WAIT_TIMEOUT_MS);
         let timeout_ms = validated_timeout_ms(args.timeout_ms, min_timeout_ms)?;
 
-        let turn_state = session
-            .input_queue
-            .turn_state_for_sub_id(&session.active_turn, &turn.sub_id)
-            .await;
-        let (mut activity_rx, pending_activity) = session
-            .input_queue
-            .subscribe_activity(turn_state.as_deref())
-            .await;
+        let mut mailbox_seq_rx = session.subscribe_mailbox_seq();
 
         session
             .services
@@ -94,13 +83,7 @@ impl Handler {
         send_waiting_end(&session, &turn, call_id, statuses.clone()).await;
         reap_final_descendant_agents(&session, statuses).await;
 
-        Ok(boxed_tool_output(result))
-    }
-}
-
-impl CoreToolRuntime for Handler {
-    fn matches_kind(&self, payload: &ToolPayload) -> bool {
-        matches!(payload, ToolPayload::Function { .. })
+        Ok(result)
     }
 }
 
@@ -132,7 +115,7 @@ impl WaitAgentResult {
         };
         Self {
             message: message.to_string(),
-            timed_out: outcome == WaitOutcome::TimedOut,
+            timed_out,
         }
     }
 }
@@ -155,30 +138,13 @@ impl ToolOutput for WaitAgentResult {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum WaitOutcome {
-    MailboxActivity,
-    Steered,
-    TimedOut,
-}
-
-async fn wait_for_activity(
-    activity_rx: &mut tokio::sync::watch::Receiver<InputQueueActivity>,
-    pending_activity: Option<InputQueueActivity>,
+async fn wait_for_mailbox_change(
+    mailbox_seq_rx: &mut tokio::sync::watch::Receiver<u64>,
     deadline: Instant,
-) -> WaitOutcome {
-    if let Some(activity) = pending_activity {
-        return match activity {
-            InputQueueActivity::Mailbox => WaitOutcome::MailboxActivity,
-            InputQueueActivity::Steer => WaitOutcome::Steered,
-        };
-    }
-    match timeout_at(deadline, activity_rx.changed()).await {
-        Ok(Ok(())) => match *activity_rx.borrow_and_update() {
-            InputQueueActivity::Mailbox => WaitOutcome::MailboxActivity,
-            InputQueueActivity::Steer => WaitOutcome::Steered,
-        },
-        Ok(Err(_)) | Err(_) => WaitOutcome::TimedOut,
+) -> bool {
+    match timeout_at(deadline, mailbox_seq_rx.changed()).await {
+        Ok(Ok(())) => true,
+        Ok(Err(_)) | Err(_) => false,
     }
 }
 

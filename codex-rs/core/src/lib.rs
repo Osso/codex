@@ -23,6 +23,7 @@ pub mod windows_sandbox;
 pub(crate) mod windows_sandbox_read_grants;
 pub use windows_sandbox_read_grants::grant_read_root_non_elevated;
 mod arc_monitor;
+pub mod goals;
 mod flags;
 mod unavailable_tool;
 mod codex_thread;

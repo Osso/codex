@@ -5,11 +5,9 @@ use crate::function_tool::FunctionCallError;
 use crate::session::tests::make_session_and_context;
 use crate::session::turn_context::TurnContext;
 use crate::session_prefix::format_subagent_notification_message;
-use crate::session_prefix::format_inter_agent_completion_message;
-use crate::thread_manager::thread_store_from_config;
 use crate::tools::context::ToolOutput;
+use crate::tools::handlers::multi_agents_v2::CloseAgentHandler as CloseAgentHandlerV2;
 use crate::tools::handlers::multi_agents_v2::FollowupTaskHandler as FollowupTaskHandlerV2;
-use crate::tools::handlers::multi_agents_v2::InterruptAgentHandler;
 use crate::tools::handlers::multi_agents_v2::ListAgentsHandler as ListAgentsHandlerV2;
 use crate::tools::handlers::multi_agents_v2::SendMessageHandler as SendMessageHandlerV2;
 use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler as SpawnAgentHandlerV2;
@@ -20,8 +18,6 @@ use codex_login::CodexAuth;
 use codex_model_provider_info::built_in_model_providers;
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
-use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::ServiceTier;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::FunctionCallOutputBody;
@@ -44,7 +40,6 @@ use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::user_input::UserInput;
-use codex_state::DirectionalThreadSpawnEdgeStatus;
 use core_test_support::TempDirExt;
 use pretty_assertions::assert_eq;
 use serde::Deserialize;
@@ -128,11 +123,6 @@ model_reasoning_effort = "minimal"
     role_name
 }
 
-fn set_turn_config(turn: &mut TurnContext, config: crate::config::Config) {
-    turn.multi_agent_version = config.multi_agent_version_from_features();
-    turn.config = Arc::new(config);
-}
-
 fn expect_text_output<T>(output: T) -> (String, Option<bool>)
 where
     T: ToolOutput,
@@ -171,11 +161,6 @@ struct ListedAgentResult {
     last_task_message: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct InterruptAgentResult {
-    previous_status: AgentStatus,
-}
-
 #[tokio::test]
 
 async fn multi_agent_v2_spawn_fork_turns_all_rejects_agent_type_override() {
@@ -187,7 +172,7 @@ async fn multi_agent_v2_spawn_fork_turns_all_rejects_agent_type_override() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
@@ -195,7 +180,6 @@ async fn multi_agent_v2_spawn_fork_turns_all_rejects_agent_type_override() {
         .expect("test config should allow feature update");
     let turn = TurnContext {
         config: Arc::new(config),
-        multi_agent_version: codex_protocol::protocol::MultiAgentVersion::V2,
         ..turn
     };
 
@@ -212,8 +196,7 @@ async fn multi_agent_v2_spawn_fork_turns_all_rejects_agent_type_override() {
             })),
         ))
         .await
-        .err()
-        .expect("fork_turns=all should reject agent_type overrides");
+        .expect_err("fork_turns=all should reject agent_type overrides");
 
     assert_eq!(
         err,
@@ -232,13 +215,13 @@ async fn multi_agent_v2_spawn_defaults_to_full_fork_and_rejects_child_model_over
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let err = SpawnAgentHandlerV2::default()
         .handle(invocation(
@@ -253,505 +236,13 @@ async fn multi_agent_v2_spawn_defaults_to_full_fork_and_rejects_child_model_over
             })),
         ))
         .await
-        .err()
-        .expect("default full fork should reject child model overrides");
+        .expect_err("default full fork should reject child model overrides");
 
     assert_eq!(
         err,
             FunctionCallError::RespondToModel(
             "Full-history forked agents inherit the parent agent type, model, and reasoning effort; omit agent_type, model, and reasoning_effort, or spawn without a full-history fork.".to_string(),
         )
-    );
-}
-
-#[tokio::test]
-async fn spawn_agent_service_tier_override_validates_the_effective_child_model() {
-    #[derive(Debug, Deserialize)]
-    struct SpawnAgentResult {
-        agent_id: String,
-    }
-
-    {
-        let (mut session, turn) = make_session_and_context().await;
-        let manager = thread_manager();
-        let root = manager
-            .start_thread((*turn.config).clone())
-            .await
-            .expect("root thread should start");
-        session.services.agent_control = manager.agent_control();
-        session.thread_id = root.thread_id;
-
-        let output = SpawnAgentHandler::default()
-            .handle(invocation(
-                Arc::new(session),
-                Arc::new(turn),
-                "spawn_agent",
-                function_payload(json!({
-                    "message": "inspect this repo",
-                    "model": "gpt-5.4",
-                    "service_tier": ServiceTier::Fast.request_value()
-                })),
-            ))
-            .await
-            .expect("spawn_agent should accept a supported explicit service tier");
-        let (content, _) = expect_text_output(output);
-        let result: SpawnAgentResult =
-            serde_json::from_str(&content).expect("spawn_agent result should be json");
-        let snapshot = manager
-            .get_thread(parse_agent_id(&result.agent_id))
-            .await
-            .expect("spawned agent thread should exist")
-            .config_snapshot()
-            .await;
-
-        assert_eq!(
-            snapshot.service_tier,
-            Some(ServiceTier::Fast.request_value().to_string())
-        );
-    }
-
-    {
-        let (session, turn) = make_session_and_context().await;
-        let err = SpawnAgentHandler::default()
-            .handle(invocation(
-                Arc::new(session),
-                Arc::new(turn),
-                "spawn_agent",
-                function_payload(json!({
-                    "message": "inspect this repo",
-                    "model": "gpt-5.4",
-                    "service_tier": "turbo"
-                })),
-            ))
-            .await
-            .err()
-            .expect("unknown service tier should be rejected");
-
-        assert_eq!(
-            err,
-            FunctionCallError::RespondToModel(
-                "Service tier `turbo` is not supported for model `gpt-5.4`. Supported service tiers: priority"
-                    .to_string()
-            )
-        );
-    }
-
-    {
-        let (session, turn) = make_session_and_context().await;
-        let err = SpawnAgentHandler::default()
-            .handle(invocation(
-                Arc::new(session),
-                Arc::new(turn),
-                "spawn_agent",
-                function_payload(json!({
-                    "message": "inspect this repo",
-                    "model": "gpt-5.3-codex",
-                    "service_tier": ServiceTier::Fast.request_value()
-                })),
-            ))
-            .await
-            .err()
-            .expect("tier unsupported by the final child model should be rejected");
-
-        assert_eq!(
-            err,
-            FunctionCallError::RespondToModel(
-                "Service tier `priority` is not supported for model `gpt-5.3-codex`. Supported service tiers: none"
-                    .to_string()
-            )
-        );
-    }
-}
-
-#[tokio::test]
-async fn spawn_agent_service_tier_inheritance_preserves_supported_or_configured_tiers() {
-    #[derive(Debug, Deserialize)]
-    struct SpawnAgentResult {
-        agent_id: String,
-    }
-
-    {
-        let (mut session, turn) = make_session_and_context().await;
-        let mut turn = turn
-            .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-            .await;
-        let mut config = (*turn.config).clone();
-        config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
-        turn.config = Arc::new(config);
-        let manager = thread_manager();
-        let root = manager
-            .start_thread((*turn.config).clone())
-            .await
-            .expect("root thread should start");
-        session.services.agent_control = manager.agent_control();
-        session.thread_id = root.thread_id;
-
-        let output = SpawnAgentHandler::default()
-            .handle(invocation(
-                Arc::new(session),
-                Arc::new(turn),
-                "spawn_agent",
-                function_payload(json!({"message": "inspect this repo"})),
-            ))
-            .await
-            .expect("spawn_agent should inherit a supported parent service tier");
-        let (content, _) = expect_text_output(output);
-        let result: SpawnAgentResult =
-            serde_json::from_str(&content).expect("spawn_agent result should be json");
-        let snapshot = manager
-            .get_thread(parse_agent_id(&result.agent_id))
-            .await
-            .expect("spawned agent thread should exist")
-            .config_snapshot()
-            .await;
-
-        assert_eq!(
-            snapshot.service_tier,
-            Some(ServiceTier::Fast.request_value().to_string())
-        );
-    }
-
-    {
-        let (mut session, turn) = make_session_and_context().await;
-        let mut turn = turn
-            .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-            .await;
-        let mut config = (*turn.config).clone();
-        config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
-        turn.config = Arc::new(config);
-        let manager = thread_manager();
-        let root = manager
-            .start_thread((*turn.config).clone())
-            .await
-            .expect("root thread should start");
-        session.services.agent_control = manager.agent_control();
-        session.thread_id = root.thread_id;
-
-        let output = SpawnAgentHandler::default()
-            .handle(invocation(
-                Arc::new(session),
-                Arc::new(turn),
-                "spawn_agent",
-                function_payload(json!({
-                    "message": "inspect this repo",
-                    "model": "gpt-5.3-codex"
-                })),
-            ))
-            .await
-            .expect("spawn_agent should clear unsupported inherited service tier");
-        let (content, _) = expect_text_output(output);
-        let result: SpawnAgentResult =
-            serde_json::from_str(&content).expect("spawn_agent result should be json");
-        let snapshot = manager
-            .get_thread(parse_agent_id(&result.agent_id))
-            .await
-            .expect("spawned agent thread should exist")
-            .config_snapshot()
-            .await;
-
-        assert_eq!(snapshot.service_tier, None);
-    }
-
-    {
-        let (mut session, mut turn) = make_session_and_context().await;
-        tokio::fs::create_dir_all(&turn.config.codex_home)
-            .await
-            .expect("codex home should be created");
-        let role_config_path = turn
-            .config
-            .codex_home
-            .as_path()
-            .join("service-tier-role.toml");
-        tokio::fs::write(
-            &role_config_path,
-            r#"model = "gpt-5.4"
-service_tier = "priority"
-"#,
-        )
-        .await
-        .expect("role config should be written");
-
-        let role_name = "service-tier-role".to_string();
-        let mut config = (*turn.config).clone();
-        config.agent_roles.insert(
-            role_name.clone(),
-            AgentRoleConfig {
-                description: Some("Role with a child service tier".to_string()),
-                config_file: Some(role_config_path),
-                nickname_candidates: None,
-            },
-        );
-        turn.config = Arc::new(config);
-        let manager = thread_manager();
-        let root = manager
-            .start_thread((*turn.config).clone())
-            .await
-            .expect("root thread should start");
-        session.services.agent_control = manager.agent_control();
-        session.thread_id = root.thread_id;
-
-        let output = SpawnAgentHandler::default()
-            .handle(invocation(
-                Arc::new(session),
-                Arc::new(turn),
-                "spawn_agent",
-                function_payload(json!({
-                    "message": "inspect this repo",
-                    "agent_type": role_name
-                })),
-            ))
-            .await
-            .expect("spawn_agent should preserve the child role service tier");
-        let (content, _) = expect_text_output(output);
-        let result: SpawnAgentResult =
-            serde_json::from_str(&content).expect("spawn_agent result should be json");
-        let snapshot = manager
-            .get_thread(parse_agent_id(&result.agent_id))
-            .await
-            .expect("spawned agent thread should exist")
-            .config_snapshot()
-            .await;
-
-        assert_eq!(
-            snapshot.service_tier,
-            Some(ServiceTier::Fast.request_value().to_string())
-        );
-    }
-}
-
-#[tokio::test]
-async fn spawn_agent_role_service_tier_falls_back_to_supported_parent_tier() {
-    #[derive(Debug, Deserialize)]
-    struct SpawnAgentResult {
-        agent_id: String,
-    }
-
-    let (mut session, turn) = make_session_and_context().await;
-    let mut turn = turn
-        .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-        .await;
-    tokio::fs::create_dir_all(&turn.config.codex_home)
-        .await
-        .expect("codex home should be created");
-    let role_config_path = turn.config.codex_home.as_path().join("tiered-role.toml");
-    tokio::fs::write(
-        &role_config_path,
-        r#"model = "gpt-5.4"
-service_tier = "turbo"
-"#,
-    )
-    .await
-    .expect("role config should be written");
-
-    let role_name = "tiered-role".to_string();
-    let mut config = (*turn.config).clone();
-    config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
-    config.agent_roles.insert(
-        role_name.clone(),
-        AgentRoleConfig {
-            description: Some("Role with an unsupported child tier".to_string()),
-            config_file: Some(role_config_path),
-            nickname_candidates: None,
-        },
-    );
-    turn.config = Arc::new(config);
-    let manager = thread_manager();
-    let root = manager
-        .start_thread((*turn.config).clone())
-        .await
-        .expect("root thread should start");
-    session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
-
-    let output = SpawnAgentHandler::default()
-        .handle(invocation(
-            Arc::new(session),
-            Arc::new(turn),
-            "spawn_agent",
-            function_payload(json!({
-                "message": "inspect this repo",
-                "agent_type": role_name
-            })),
-        ))
-        .await
-        .expect("spawn_agent should fall back to the supported parent tier");
-    let (content, _) = expect_text_output(output);
-    let result: SpawnAgentResult =
-        serde_json::from_str(&content).expect("spawn_agent result should be json");
-    let snapshot = manager
-        .get_thread(parse_agent_id(&result.agent_id))
-        .await
-        .expect("spawned agent thread should exist")
-        .config_snapshot()
-        .await;
-
-    assert_eq!(
-        snapshot.service_tier,
-        Some(ServiceTier::Fast.request_value().to_string())
-    );
-}
-
-#[tokio::test]
-async fn spawn_agent_role_service_tier_does_not_hide_invalid_spawn_request() {
-    let (session, mut turn) = make_session_and_context().await;
-    tokio::fs::create_dir_all(&turn.config.codex_home)
-        .await
-        .expect("codex home should be created");
-    let role_config_path = turn.config.codex_home.as_path().join("tiered-role.toml");
-    tokio::fs::write(
-        &role_config_path,
-        r#"model = "gpt-5.4"
-service_tier = "priority"
-"#,
-    )
-    .await
-    .expect("role config should be written");
-
-    let role_name = "tiered-role".to_string();
-    let mut config = (*turn.config).clone();
-    config.agent_roles.insert(
-        role_name.clone(),
-        AgentRoleConfig {
-            description: Some("Role with a supported child tier".to_string()),
-            config_file: Some(role_config_path),
-            nickname_candidates: None,
-        },
-    );
-    turn.config = Arc::new(config);
-
-    let result = SpawnAgentHandler::default()
-        .handle(invocation(
-            Arc::new(session),
-            Arc::new(turn),
-            "spawn_agent",
-            function_payload(json!({
-                "message": "inspect this repo",
-                "agent_type": role_name,
-                "service_tier": "turbo"
-            })),
-        ))
-        .await;
-
-    assert_eq!(
-        result.err(),
-        Some(FunctionCallError::RespondToModel(
-            "Service tier `turbo` is not supported for model `gpt-5.4`. Supported service tiers: priority"
-                .to_string()
-        ))
-    );
-}
-
-#[tokio::test]
-async fn spawn_agent_full_history_fork_accepts_explicit_service_tier() {
-    #[derive(Debug, Deserialize)]
-    struct SpawnAgentResult {
-        agent_id: String,
-    }
-
-    let (mut session, turn) = make_session_and_context().await;
-    let turn = turn
-        .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-        .await;
-    let manager = thread_manager();
-    let root = manager
-        .start_thread((*turn.config).clone())
-        .await
-        .expect("root thread should start");
-    session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
-
-    let output = SpawnAgentHandler::default()
-        .handle(invocation(
-            Arc::new(session),
-            Arc::new(turn),
-            "spawn_agent",
-            function_payload(json!({
-                "message": "inspect this repo",
-                "fork_context": true,
-                "service_tier": ServiceTier::Fast.request_value()
-            })),
-        ))
-        .await
-        .expect("full-history fork should accept explicit service tier");
-    let (content, _) = expect_text_output(output);
-    let result: SpawnAgentResult =
-        serde_json::from_str(&content).expect("spawn_agent result should be json");
-    let snapshot = manager
-        .get_thread(parse_agent_id(&result.agent_id))
-        .await
-        .expect("spawned agent thread should exist")
-        .config_snapshot()
-        .await;
-
-    assert_eq!(
-        snapshot.service_tier,
-        Some(ServiceTier::Fast.request_value().to_string())
-    );
-}
-
-#[tokio::test]
-async fn multi_agent_v2_full_history_fork_accepts_explicit_service_tier() {
-    #[derive(Debug, Deserialize)]
-    struct SpawnAgentResult {
-        task_name: String,
-    }
-
-    let (mut session, turn) = make_session_and_context().await;
-    let mut turn = turn
-        .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-        .await;
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
-    let manager = thread_manager();
-    let root = manager
-        .start_thread((*turn.config).clone())
-        .await
-        .expect("root thread should start");
-    session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
-    let session = Arc::new(session);
-    let turn = Arc::new(turn);
-
-    let output = SpawnAgentHandlerV2::default()
-        .handle(invocation(
-            session.clone(),
-            turn.clone(),
-            "spawn_agent",
-            function_payload(json!({
-                "message": "inspect this repo",
-                "task_name": "fork_with_tier",
-                "service_tier": ServiceTier::Fast.request_value()
-            })),
-        ))
-        .await
-        .expect("multi-agent v2 full-history fork should accept explicit service tier");
-    let (content, _) = expect_text_output(output);
-    let result: SpawnAgentResult =
-        serde_json::from_str(&content).expect("spawn_agent result should be json");
-    let child_thread_id = session
-        .services
-        .agent_control
-        .resolve_agent_reference(
-            session.thread_id,
-            &turn.session_source,
-            result.task_name.as_str(),
-        )
-        .await
-        .expect("spawned task name should resolve");
-    let snapshot = manager
-        .get_thread(child_thread_id)
-        .await
-        .expect("spawned agent thread should exist")
-        .config_snapshot()
-        .await;
-
-    assert_eq!(
-        snapshot.service_tier,
-        Some(ServiceTier::Fast.request_value().to_string())
     );
 }
 
@@ -765,7 +256,7 @@ async fn multi_agent_v2_spawn_partial_fork_turns_allows_agent_type_override() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
@@ -773,7 +264,6 @@ async fn multi_agent_v2_spawn_partial_fork_turns_allows_agent_type_override() {
         .expect("test config should allow feature update");
     let turn = TurnContext {
         config: Arc::new(config),
-        multi_agent_version: codex_protocol::protocol::MultiAgentVersion::V2,
         ..turn
     };
 
@@ -823,13 +313,13 @@ async fn multi_agent_v2_spawn_requires_task_name() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let invocation = invocation(
         Arc::new(session),
@@ -857,13 +347,13 @@ async fn multi_agent_v2_spawn_rejects_legacy_items_field() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let invocation = invocation(
         Arc::new(session),
@@ -900,13 +390,13 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let session = Arc::new(session);
     let turn = Arc::new(turn);
@@ -916,7 +406,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
             turn.clone(),
             "spawn_agent",
             function_payload(json!({
-                "message": "encrypted-spawn-message",
+                "message": "inspect this repo",
                 "task_name": "test_process"
             })),
         ))
@@ -926,12 +416,16 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
     let spawn_result: SpawnAgentResult =
         serde_json::from_str(&content).expect("spawn result should parse");
     assert_eq!(spawn_result.task_name, "/root/test_process");
-    assert_eq!(spawn_result.nickname, None);
+    assert!(spawn_result.nickname.is_some());
 
     let child_thread_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "test_process")
+        .resolve_agent_reference(
+            session.conversation_id,
+            &turn.session_source,
+            "test_process",
+        )
         .await
         .expect("relative path should resolve");
     let child_snapshot = manager
@@ -966,7 +460,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
             "send_message",
             function_payload(json!({
                 "target": "test_process",
-                "message": "encrypted-send-message"
+                "message": "continue"
             })),
         ))
         .await
@@ -980,13 +474,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
                     if communication.author == AgentPath::root()
                         && communication.recipient.as_str() == "/root/test_process"
                         && communication.other_recipients.is_empty()
-                        && communication.content.is_empty()
-                        && communication.encrypted_content.as_deref() == Some("encrypted-send-message")
-                        && communication
-                            .metadata
-                            .as_ref()
-                            .and_then(|metadata| metadata.source_call_id.as_deref())
-                            == Some("call-1")
+                        && communication.content == "continue"
                         && !communication.trigger_turn
             )
     }));
@@ -1001,13 +489,13 @@ async fn multi_agent_v2_spawn_rejects_legacy_fork_context() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let err = SpawnAgentHandlerV2::default()
         .handle(invocation(
@@ -1021,8 +509,7 @@ async fn multi_agent_v2_spawn_rejects_legacy_fork_context() {
             })),
         ))
         .await
-        .err()
-        .expect("legacy fork_context should be rejected");
+        .expect_err("legacy fork_context should be rejected");
 
     assert_eq!(
         err,
@@ -1041,13 +528,13 @@ async fn multi_agent_v2_spawn_rejects_invalid_fork_turns_string() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let err = SpawnAgentHandlerV2::default()
         .handle(invocation(
@@ -1061,8 +548,7 @@ async fn multi_agent_v2_spawn_rejects_invalid_fork_turns_string() {
             })),
         ))
         .await
-        .err()
-        .expect("invalid fork_turns should be rejected");
+        .expect_err("invalid fork_turns should be rejected");
 
     assert_eq!(
         err,
@@ -1081,13 +567,13 @@ async fn multi_agent_v2_spawn_rejects_zero_fork_turns() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let err = SpawnAgentHandlerV2::default()
         .handle(invocation(
@@ -1101,8 +587,7 @@ async fn multi_agent_v2_spawn_rejects_zero_fork_turns() {
             })),
         ))
         .await
-        .err()
-        .expect("zero turn count should be rejected");
+        .expect_err("zero turn count should be rejected");
 
     assert_eq!(
         err,
@@ -1116,18 +601,18 @@ async fn multi_agent_v2_spawn_rejects_zero_fork_turns() {
 async fn multi_agent_v2_send_message_accepts_root_target_from_child() {
     let (mut session, mut turn) = make_session_and_context().await;
     let manager = thread_manager();
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
     let root = manager
         .start_thread((*turn.config).clone())
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
+    let mut config = (*turn.config).clone();
+    config
+        .features
+        .enable(Feature::MultiAgentV2)
+        .expect("test config should allow feature update");
+    turn.config = Arc::new(config);
 
     let child_path = AgentPath::try_from("/root/worker").expect("agent path");
     let child_thread_id = session
@@ -1152,7 +637,7 @@ async fn multi_agent_v2_send_message_accepts_root_target_from_child() {
         .await
         .expect("worker spawn should succeed")
         .thread_id;
-    session.thread_id = child_thread_id;
+    session.conversation_id = child_thread_id;
     turn.session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id: root.thread_id,
         depth: 1,
@@ -1168,7 +653,7 @@ async fn multi_agent_v2_send_message_accepts_root_target_from_child() {
             "send_message",
             function_payload(json!({
                 "target": "/root",
-                "message": "encrypted-done"
+                "message": "done"
             })),
         ))
         .await
@@ -1182,8 +667,7 @@ async fn multi_agent_v2_send_message_accepts_root_target_from_child() {
                     if communication.author == child_path
                         && communication.recipient == AgentPath::root()
                         && communication.other_recipients.is_empty()
-                        && communication.content.is_empty()
-                        && communication.encrypted_content.as_deref() == Some("encrypted-done")
+                        && communication.content == "done"
                         && !communication.trigger_turn
             )
     }));
@@ -1193,18 +677,18 @@ async fn multi_agent_v2_send_message_accepts_root_target_from_child() {
 async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
     let (mut session, mut turn) = make_session_and_context().await;
     let manager = thread_manager();
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
     let root = manager
         .start_thread((*turn.config).clone())
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
+    let mut config = (*turn.config).clone();
+    config
+        .features
+        .enable(Feature::MultiAgentV2)
+        .expect("test config should allow feature update");
+    turn.config = Arc::new(config);
 
     let child_path = AgentPath::try_from("/root/worker").expect("agent path");
     let child_thread_id = session
@@ -1229,7 +713,7 @@ async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
         .await
         .expect("worker spawn should succeed")
         .thread_id;
-    session.thread_id = child_thread_id;
+    session.conversation_id = child_thread_id;
     turn.session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id: root.thread_id,
         depth: 1,
@@ -1255,9 +739,7 @@ async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
 
     assert_eq!(
         err,
-        FunctionCallError::RespondToModel(
-            "Follow-up tasks can't target the root agent".to_string()
-        )
+        FunctionCallError::RespondToModel("Tasks can't be assigned to the root agent".to_string())
     );
     let root_ops = manager
         .captured_ops()
@@ -1281,10 +763,10 @@ async fn multi_agent_v2_list_agents_reaps_completed_agents() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let session = Arc::new(session);
     let turn = Arc::new(turn);
@@ -1305,7 +787,7 @@ async fn multi_agent_v2_list_agents_reaps_completed_agents() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker path should resolve");
     let child_thread = manager
@@ -1356,15 +838,15 @@ async fn multi_agent_v2_list_agents_reaps_completed_agents() {
 async fn multi_agent_v2_list_agents_filters_by_relative_path_prefix() {
     let (mut session, mut turn) = make_session_and_context().await;
     let manager = thread_manager();
-    let mut config = (*turn.config).clone();
-    let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config.clone());
     let root = manager
         .start_thread((*turn.config).clone())
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
+    let mut config = (*turn.config).clone();
+    let _ = config.features.enable(Feature::MultiAgentV2);
+    turn.config = Arc::new(config.clone());
 
     let researcher_path = AgentPath::from_string("/root/researcher".to_string()).expect("path");
     let worker_path = AgentPath::from_string("/root/researcher/worker".to_string()).expect("path");
@@ -1448,10 +930,10 @@ async fn multi_agent_v2_list_agents_omits_closed_agents() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let session = Arc::new(session);
     let turn = Arc::new(turn);
@@ -1472,7 +954,7 @@ async fn multi_agent_v2_list_agents_omits_closed_agents() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker path should resolve");
     session
@@ -1504,82 +986,6 @@ async fn multi_agent_v2_list_agents_omits_closed_agents() {
 }
 
 #[tokio::test]
-async fn multi_agent_v2_list_agents_keeps_interrupted_resident_agents() {
-    let (mut session, mut turn) = make_session_and_context().await;
-    let manager = thread_manager();
-    let root = manager
-        .start_thread((*turn.config).clone())
-        .await
-        .expect("root thread should start");
-    session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
-    let mut config = (*turn.config).clone();
-    let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
-
-    let session = Arc::new(session);
-    let turn = Arc::new(turn);
-    let spawn_output = SpawnAgentHandlerV2::default()
-        .handle(invocation(
-            session.clone(),
-            turn.clone(),
-            "spawn_agent",
-            function_payload(json!({
-                "message": "inspect this repo",
-                "task_name": "worker"
-            })),
-        ))
-        .await
-        .expect("spawn_agent should succeed");
-    let _ = expect_text_output(spawn_output);
-
-    let agent_id = session
-        .services
-        .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
-        .await
-        .expect("worker path should resolve");
-    let agent_path = session
-        .services
-        .agent_control
-        .get_agent_metadata(agent_id)
-        .expect("worker metadata should exist")
-        .agent_path
-        .expect("worker path should exist");
-    let interrupt_output = InterruptAgentHandler
-        .handle(invocation(
-            session.clone(),
-            turn.clone(),
-            "interrupt_agent",
-            function_payload(json!({"target": "worker"})),
-        ))
-        .await
-        .expect("interrupt_agent should succeed");
-    let _ = expect_text_output(interrupt_output);
-
-    let output = ListAgentsHandlerV2
-        .handle(invocation(
-            session,
-            turn,
-            "list_agents",
-            function_payload(json!({})),
-        ))
-        .await
-        .expect("list_agents should succeed");
-    let (content, _) = expect_text_output(output);
-    let result: ListAgentsResult =
-        serde_json::from_str(&content).expect("list_agents result should be json");
-
-    assert_eq!(result.agents.len(), 2);
-    assert_eq!(result.agents[0].agent_name, "/root");
-    assert_eq!(
-        result.agents[0].last_task_message.as_deref(),
-        Some("Main thread")
-    );
-    assert_eq!(result.agents[1].agent_name, agent_path.as_str());
-}
-
-#[tokio::test]
 async fn multi_agent_v2_send_message_rejects_legacy_items_field() {
     let (mut session, mut turn) = make_session_and_context().await;
     let manager = thread_manager();
@@ -1588,10 +994,10 @@ async fn multi_agent_v2_send_message_rejects_legacy_items_field() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = turn.config.as_ref().clone();
     let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -1610,7 +1016,7 @@ async fn multi_agent_v2_send_message_rejects_legacy_items_field() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker should resolve");
     let invocation = invocation(
@@ -1644,10 +1050,10 @@ async fn multi_agent_v2_send_message_rejects_interrupt_parameter() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = turn.config.as_ref().clone();
     let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -1666,7 +1072,7 @@ async fn multi_agent_v2_send_message_rejects_interrupt_parameter() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker should resolve");
 
@@ -1703,8 +1109,7 @@ async fn multi_agent_v2_send_message_rejects_interrupt_parameter() {
             if communication.author == AgentPath::root()
                 && communication.recipient.as_str() == "/root/worker"
                 && communication.other_recipients.is_empty()
-                && communication.content.is_empty()
-                && communication.encrypted_content.as_deref() == Some("continue")
+                && communication.content == "continue"
                 && !communication.trigger_turn
     )));
 }
@@ -1713,18 +1118,15 @@ async fn multi_agent_v2_send_message_rejects_interrupt_parameter() {
 async fn multi_agent_v2_followup_task_completion_notifies_parent_on_every_turn() {
     let (mut session, mut turn) = make_session_and_context().await;
     let manager = thread_manager();
-    let mut config = turn.config.as_ref().clone();
-    let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
     let root = manager
         .start_thread((*turn.config).clone())
         .await
         .expect("root thread should start");
-    // Production spawn_agent calls happen after the parent turn has resolved
-    // and stored its runtime; mirror that before using the synthetic handler.
-    root.thread.codex.session.new_default_turn().await;
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
+    let mut config = turn.config.as_ref().clone();
+    let _ = config.features.enable(Feature::MultiAgentV2);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -1743,7 +1145,7 @@ async fn multi_agent_v2_followup_task_completion_notifies_parent_on_every_turn()
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker should resolve");
     let thread = manager
@@ -1781,23 +1183,6 @@ async fn multi_agent_v2_followup_task_completion_notifies_parent_on_every_turn()
         .await
         .expect("followup_task should succeed");
 
-    assert!(manager.captured_ops().iter().any(|(id, op)| {
-        *id == agent_id
-            && matches!(
-                op,
-                Op::InterAgentCommunication { communication }
-                    if communication.author == AgentPath::root()
-                        && communication.recipient == worker_path
-                        && communication.encrypted_content.as_deref() == Some("continue")
-                        && communication
-                            .metadata
-                            .as_ref()
-                            .and_then(|metadata| metadata.source_call_id.as_deref())
-                            == Some("call-1")
-                        && communication.trigger_turn
-            )
-    }));
-
     let second_turn = thread.codex.session.new_default_turn().await;
     thread
         .codex
@@ -1814,18 +1199,14 @@ async fn multi_agent_v2_followup_task_completion_notifies_parent_on_every_turn()
         )
         .await;
 
-    let first_notification = format_inter_agent_completion_message(
-        AgentPath::root(),
-        worker_path.clone(),
+    let first_notification = format_subagent_notification_message(
+        worker_path.as_str(),
         &AgentStatus::Completed(Some("first done".to_string())),
-    )
-    .expect("completed status should render");
-    let second_notification = format_inter_agent_completion_message(
-        AgentPath::root(),
-        worker_path.clone(),
+    );
+    let second_notification = format_subagent_notification_message(
+        worker_path.as_str(),
         &AgentStatus::Completed(Some("second done".to_string())),
-    )
-    .expect("completed status should render");
+    );
 
     let notifications = timeout(Duration::from_secs(5), async {
         loop {
@@ -1877,10 +1258,10 @@ async fn multi_agent_v2_followup_task_rejects_legacy_items_field() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = turn.config.as_ref().clone();
     let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -1899,7 +1280,7 @@ async fn multi_agent_v2_followup_task_rejects_legacy_items_field() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker should resolve");
     let invocation = invocation(
@@ -1930,10 +1311,10 @@ async fn multi_agent_v2_interrupted_turn_notifies_parent() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = turn.config.as_ref().clone();
     let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -1952,7 +1333,7 @@ async fn multi_agent_v2_interrupted_turn_notifies_parent() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker should resolve");
     let thread = manager
@@ -2019,13 +1400,13 @@ async fn multi_agent_v2_spawn_omits_agent_id_when_named() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let output = SpawnAgentHandlerV2::default()
         .handle(invocation(
@@ -2045,7 +1426,7 @@ async fn multi_agent_v2_spawn_omits_agent_id_when_named() {
 
     assert!(result.get("agent_id").is_none());
     assert_eq!(result["task_name"], "/root/test_process");
-    assert!(result.get("nickname").is_none());
+    assert!(result.get("nickname").is_some());
     assert_eq!(success, Some(true));
 }
 
@@ -2058,13 +1439,13 @@ async fn multi_agent_v2_spawn_surfaces_task_name_validation_errors() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let invocation = invocation(
         Arc::new(session),
@@ -2096,13 +1477,13 @@ async fn multi_agent_v2_wait_agent_accepts_timeout_only_argument() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -2121,7 +1502,7 @@ async fn multi_agent_v2_wait_agent_accepts_timeout_only_argument() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker should resolve");
     let worker_path = session
@@ -2141,23 +1522,20 @@ async fn multi_agent_v2_wait_agent_accepts_timeout_only_argument() {
                     session,
                     turn,
                     "wait_agent",
-                    function_payload(json!({"timeout_ms": 10_000})),
+                    function_payload(json!({"timeout_ms": 1000})),
                 ))
                 .await
         }
     });
     tokio::task::yield_now().await;
 
-    session
-        .input_queue
-        .enqueue_mailbox_communication(InterAgentCommunication::new(
-            worker_path,
-            AgentPath::root(),
-            Vec::new(),
-            "hello from worker".to_string(),
-            /*trigger_turn*/ false,
-        ))
-        .await;
+    session.enqueue_mailbox_communication(InterAgentCommunication::new(
+        worker_path,
+        AgentPath::root(),
+        Vec::new(),
+        "hello from worker".to_string(),
+        /*trigger_turn*/ false,
+    ));
 
     let output = wait_task
         .await
@@ -2192,74 +1570,7 @@ async fn multi_agent_v2_wait_agent_uses_configured_min_timeout() {
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
     config.multi_agent_v2.min_wait_timeout_ms = 50;
-    config.multi_agent_v2.max_wait_timeout_ms = 1_000;
-    config.multi_agent_v2.default_wait_timeout_ms = 50;
-    set_turn_config(&mut turn, config);
-
-    let Err(err) = WaitAgentHandlerV2::default()
-        .handle(invocation(
-            Arc::new(session),
-            Arc::new(turn),
-            "wait_agent",
-            function_payload(json!({"timeout_ms": 1})),
-        ))
-        .await
-    else {
-        panic!("timeout below configured minimum should be rejected");
-    };
-    assert_eq!(
-        err,
-        FunctionCallError::RespondToModel("timeout_ms must be at least 50".to_string())
-    );
-}
-
-#[tokio::test]
-async fn multi_agent_v2_wait_agent_accepts_explicit_timeout_at_configured_min() {
-    let (session, mut turn) = make_session_and_context().await;
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    config.multi_agent_v2.min_wait_timeout_ms = 1;
-    config.multi_agent_v2.max_wait_timeout_ms = 1_000;
-    config.multi_agent_v2.default_wait_timeout_ms = 50;
-    set_turn_config(&mut turn, config);
-
-    let output = WaitAgentHandlerV2::default()
-        .handle(invocation(
-            Arc::new(session),
-            Arc::new(turn),
-            "wait_agent",
-            function_payload(json!({"timeout_ms": 1})),
-        ))
-        .await
-        .expect("wait_agent should succeed");
-    let (content, success) = expect_text_output(output);
-    let result: crate::tools::handlers::multi_agents_v2::wait::WaitAgentResult =
-        serde_json::from_str(&content).expect("wait_agent result should be json");
-    assert_eq!(
-        result,
-        crate::tools::handlers::multi_agents_v2::wait::WaitAgentResult {
-            message: "Wait timed out.".to_string(),
-            timed_out: true,
-        }
-    );
-    assert_eq!(success, None);
-}
-
-#[tokio::test]
-async fn multi_agent_v2_wait_agent_uses_configured_default_timeout() {
-    let (session, mut turn) = make_session_and_context().await;
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    config.multi_agent_v2.min_wait_timeout_ms = 1;
-    config.multi_agent_v2.max_wait_timeout_ms = 1_000;
-    config.multi_agent_v2.default_wait_timeout_ms = 50;
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -2282,13 +1593,13 @@ async fn multi_agent_v2_wait_agent_uses_configured_default_timeout() {
             session.clone(),
             turn.clone(),
             "wait_agent",
-            function_payload(json!({})),
+            function_payload(json!({"timeout_ms": 1})),
         )),
     )
     .await;
     assert!(
         early.is_err(),
-        "wait_agent should not return before the configured default timeout"
+        "wait_agent should not return before the configured minimum timeout"
     );
 
     let output = timeout(
@@ -2297,11 +1608,11 @@ async fn multi_agent_v2_wait_agent_uses_configured_default_timeout() {
             session,
             turn,
             "wait_agent",
-            function_payload(json!({})),
+            function_payload(json!({"timeout_ms": 1})),
         )),
     )
     .await
-    .expect("configured default should be shorter than the test timeout")
+    .expect("configured minimum should be shorter than the test timeout")
     .expect("wait_agent should succeed");
     let (content, success) = expect_text_output(output);
     let result: crate::tools::handlers::multi_agents_v2::wait::WaitAgentResult =
@@ -2326,13 +1637,13 @@ async fn multi_agent_v2_wait_agent_returns_summary_for_mailbox_activity() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let session = Arc::new(session);
     let turn = Arc::new(turn);
@@ -2353,7 +1664,11 @@ async fn multi_agent_v2_wait_agent_returns_summary_for_mailbox_activity() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "test_process")
+        .resolve_agent_reference(
+            session.conversation_id,
+            &turn.session_source,
+            "test_process",
+        )
         .await
         .expect("relative path should resolve");
     let worker_path = session
@@ -2372,23 +1687,20 @@ async fn multi_agent_v2_wait_agent_returns_summary_for_mailbox_activity() {
                     session,
                     turn,
                     "wait_agent",
-                    function_payload(json!({"timeout_ms": 10_000})),
+                    function_payload(json!({"timeout_ms": 1000})),
                 ))
                 .await
         }
     });
     tokio::task::yield_now().await;
 
-    session
-        .input_queue
-        .enqueue_mailbox_communication(InterAgentCommunication::new(
-            worker_path,
-            AgentPath::root(),
-            Vec::new(),
-            "completed".to_string(),
-            /*trigger_turn*/ false,
-        ))
-        .await;
+    session.enqueue_mailbox_communication(InterAgentCommunication::new(
+        worker_path,
+        AgentPath::root(),
+        Vec::new(),
+        "completed".to_string(),
+        /*trigger_turn*/ false,
+    ));
 
     let wait_output = wait_task
         .await
@@ -2567,13 +1879,13 @@ async fn multi_agent_v2_wait_agent_returns_for_already_queued_mail() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -2592,7 +1904,7 @@ async fn multi_agent_v2_wait_agent_returns_for_already_queued_mail() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker should resolve");
     let worker_path = session
@@ -2603,16 +1915,13 @@ async fn multi_agent_v2_wait_agent_returns_for_already_queued_mail() {
         .agent_path
         .expect("worker path");
 
-    session
-        .input_queue
-        .enqueue_mailbox_communication(InterAgentCommunication::new(
-            worker_path,
-            AgentPath::root(),
-            Vec::new(),
-            "already queued".to_string(),
-            /*trigger_turn*/ false,
-        ))
-        .await;
+    session.enqueue_mailbox_communication(InterAgentCommunication::new(
+        worker_path,
+        AgentPath::root(),
+        Vec::new(),
+        "already queued".to_string(),
+        /*trigger_turn*/ false,
+    ));
 
     let output = timeout(
         Duration::from_millis(500),
@@ -2620,7 +1929,7 @@ async fn multi_agent_v2_wait_agent_returns_for_already_queued_mail() {
             session,
             turn,
             "wait_agent",
-            function_payload(json!({"timeout_ms": 10_000})),
+            function_payload(json!({"timeout_ms": 1000})),
         )),
     )
     .await
@@ -2732,13 +2041,13 @@ async fn multi_agent_v2_wait_agent_wakes_on_any_mailbox_notification() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -2759,7 +2068,7 @@ async fn multi_agent_v2_wait_agent_wakes_on_any_mailbox_notification() {
     let worker_b_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker_b")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker_b")
         .await
         .expect("worker_b should resolve");
     let worker_b_path = session
@@ -2779,23 +2088,20 @@ async fn multi_agent_v2_wait_agent_wakes_on_any_mailbox_notification() {
                     session,
                     turn,
                     "wait_agent",
-                    function_payload(json!({"timeout_ms": 10_000})),
+                    function_payload(json!({"timeout_ms": 1000})),
                 ))
                 .await
         }
     });
     tokio::task::yield_now().await;
 
-    session
-        .input_queue
-        .enqueue_mailbox_communication(InterAgentCommunication::new(
-            worker_b_path,
-            AgentPath::root(),
-            Vec::new(),
-            "from worker b".to_string(),
-            /*trigger_turn*/ false,
-        ))
-        .await;
+    session.enqueue_mailbox_communication(InterAgentCommunication::new(
+        worker_b_path,
+        AgentPath::root(),
+        Vec::new(),
+        "from worker b".to_string(),
+        /*trigger_turn*/ false,
+    ));
 
     let output = wait_task
         .await
@@ -2823,13 +2129,13 @@ async fn multi_agent_v2_wait_agent_does_not_return_completed_content() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
@@ -2848,7 +2154,7 @@ async fn multi_agent_v2_wait_agent_does_not_return_completed_content() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker should resolve");
     let worker_path = session
@@ -2867,23 +2173,20 @@ async fn multi_agent_v2_wait_agent_does_not_return_completed_content() {
                     session,
                     turn,
                     "wait_agent",
-                    function_payload(json!({"timeout_ms": 10_000})),
+                    function_payload(json!({"timeout_ms": 1000})),
                 ))
                 .await
         }
     });
     tokio::task::yield_now().await;
 
-    session
-        .input_queue
-        .enqueue_mailbox_communication(InterAgentCommunication::new(
-            worker_path,
-            AgentPath::root(),
-            Vec::new(),
-            "sensitive child output".to_string(),
-            /*trigger_turn*/ false,
-        ))
-        .await;
+    session.enqueue_mailbox_communication(InterAgentCommunication::new(
+        worker_path,
+        AgentPath::root(),
+        Vec::new(),
+        "sensitive child output".to_string(),
+        /*trigger_turn*/ false,
+    ));
 
     let output = wait_task
         .await
@@ -2904,7 +2207,7 @@ async fn multi_agent_v2_wait_agent_does_not_return_completed_content() {
 }
 
 #[tokio::test]
-async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
+async fn multi_agent_v2_close_agent_accepts_task_name_target() {
     let (mut session, mut turn) = make_session_and_context().await;
     let manager = thread_manager();
     let root = manager
@@ -2912,13 +2215,13 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let session = Arc::new(session);
     let turn = Arc::new(turn);
@@ -2938,75 +2241,27 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
     let agent_id = session
         .services
         .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .resolve_agent_reference(session.conversation_id, &turn.session_source, "worker")
         .await
         .expect("worker path should resolve");
-    let worker_thread = manager
-        .get_thread(agent_id)
-        .await
-        .expect("worker thread should be resident");
-    let worker_session = worker_thread.codex.session.clone();
-    SpawnAgentHandlerV2::default()
-        .handle(invocation(
-            worker_session.clone(),
-            worker_session.new_default_turn().await,
-            "spawn_agent",
-            function_payload(json!({
-                "message": "inspect a child task",
-                "task_name": "child"
-            })),
-        ))
-        .await
-        .expect("child spawn should succeed");
-    let child_id = session
-        .services
-        .agent_control
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker/child")
-        .await
-        .expect("child path should resolve");
 
-    let output = InterruptAgentHandler
+    let output = CloseAgentHandlerV2
         .handle(invocation(
-            session.clone(),
-            turn.clone(),
-            "interrupt_agent",
+            session,
+            turn,
+            "close_agent",
             function_payload(json!({"target": "worker"})),
         ))
         .await
-        .expect("interrupt_agent should succeed for v2 task names");
+        .expect("close_agent should succeed for v2 task names");
     let (content, success) = expect_text_output(output);
-    let result: InterruptAgentResult =
-        serde_json::from_str(&content).expect("interrupt_agent result should be json");
+    let result: close_agent::CloseAgentResult =
+        serde_json::from_str(&content).expect("close_agent result should be json");
     assert_ne!(result.previous_status, AgentStatus::NotFound);
     assert_eq!(success, Some(true));
     assert_eq!(
-        session
-            .services
-            .agent_control
-            .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
-            .await
-            .expect("worker path should remain resolvable"),
-        agent_id
-    );
-    manager
-        .get_thread(agent_id)
-        .await
-        .expect("worker should remain resident");
-    manager
-        .get_thread(child_id)
-        .await
-        .expect("child should remain resident");
-    let ops = manager.captured_ops();
-    assert!(
-        ops.iter()
-            .any(|(thread_id, op)| *thread_id == agent_id && matches!(op, Op::Interrupt))
-    );
-    assert!(!ops.iter().any(|(thread_id, op)| {
-        (*thread_id == agent_id || *thread_id == child_id) && matches!(op, Op::Shutdown)
-    }));
-    assert!(
-        !ops.iter()
-            .any(|(thread_id, op)| *thread_id == child_id && matches!(op, Op::Interrupt))
+        manager.agent_control().get_status(agent_id).await,
+        AgentStatus::NotFound
     );
 }
 
@@ -3096,41 +2351,39 @@ async fn multi_agent_v2_close_agent_rejects_root_target_and_id() {
         .await
         .expect("root thread should start");
     session.services.agent_control = manager.agent_control();
-    session.thread_id = root.thread_id;
+    session.conversation_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    set_turn_config(&mut turn, config);
+    turn.config = Arc::new(config);
 
     let session = Arc::new(session);
     let turn = Arc::new(turn);
-    let root_path_error = InterruptAgentHandler
+    let root_path_error = CloseAgentHandlerV2
         .handle(invocation(
             session.clone(),
             turn.clone(),
-            "interrupt_agent",
+            "close_agent",
             function_payload(json!({"target": "/root"})),
         ))
         .await
-        .err()
-        .expect("interrupt_agent should reject the root path");
+        .expect_err("close_agent should reject the root path");
     assert_eq!(
         root_path_error,
         FunctionCallError::RespondToModel("root is not a spawned agent".to_string())
     );
 
-    let root_id_error = InterruptAgentHandler
+    let root_id_error = CloseAgentHandlerV2
         .handle(invocation(
             session,
             turn,
-            "interrupt_agent",
+            "close_agent",
             function_payload(json!({"target": root.thread_id.to_string()})),
         ))
         .await
-        .err()
-        .expect("interrupt_agent should reject the root thread id");
+        .expect_err("close_agent should reject the root thread id");
     assert_eq!(
         root_id_error,
         FunctionCallError::RespondToModel("root is not a spawned agent".to_string())
@@ -3141,7 +2394,7 @@ async fn multi_agent_v2_close_agent_rejects_root_target_and_id() {
 
 async fn build_agent_spawn_config_uses_turn_context_values() {
     fn pick_allowed_sandbox_policy(
-        permissions: &crate::config::Permissions,
+        constraint: &crate::config::Constrained<PermissionProfile>,
         base: SandboxPolicy,
         cwd: &std::path::Path,
     ) -> SandboxPolicy {
@@ -3156,9 +2409,16 @@ async fn build_agent_spawn_config_uses_turn_context_values() {
                 if *candidate == base {
                     return false;
                 }
-                permissions
-                    .can_set_legacy_sandbox_policy(candidate, cwd)
-                    .is_ok()
+                let file_system_sandbox_policy =
+                    FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(candidate, cwd);
+                let network_sandbox_policy = NetworkSandboxPolicy::from(candidate);
+                let permission_profile =
+                    PermissionProfile::from_runtime_permissions_with_enforcement(
+                        SandboxEnforcement::from_legacy_sandbox_policy(candidate),
+                        &file_system_sandbox_policy,
+                        network_sandbox_policy,
+                    );
+                constraint.can_set(&permission_profile).is_ok()
             })
             .unwrap_or(base)
     }
@@ -3168,28 +2428,21 @@ async fn build_agent_spawn_config_uses_turn_context_values() {
         text: "base".to_string(),
     };
     turn.developer_instructions = Some("dev".to_string());
-    let mut config = (*turn.config).clone();
-    config.compact_prompt = Some("compact".to_string());
-    config.permissions.shell_environment_policy = ShellEnvironmentPolicy {
+    turn.compact_prompt = Some("compact".to_string());
+    turn.shell_environment_policy = ShellEnvironmentPolicy {
         use_profile: true,
         ..ShellEnvironmentPolicy::default()
     };
-    config.codex_linux_sandbox_exe = Some(PathBuf::from("/bin/echo"));
-    turn.config = Arc::new(config);
     let temp_dir = tempfile::tempdir().expect("temp dir");
-    #[allow(deprecated)]
-    {
-        turn.cwd = temp_dir.abs();
-    }
-    #[allow(deprecated)]
-    let turn_cwd = turn.cwd.clone();
+    turn.cwd = temp_dir.abs();
+    turn.codex_linux_sandbox_exe = Some(PathBuf::from("/bin/echo"));
     let sandbox_policy = pick_allowed_sandbox_policy(
-        &turn.config.permissions,
+        &turn.config.permissions.permission_profile,
         turn.config.legacy_sandbox_policy(),
-        turn_cwd.as_path(),
+        turn.cwd.as_path(),
     );
     let file_system_sandbox_policy =
-        FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(&sandbox_policy, &turn_cwd);
+        FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(&sandbox_policy, &turn.cwd);
     let network_sandbox_policy = NetworkSandboxPolicy::from(&sandbox_policy);
     let permission_profile = PermissionProfile::from_runtime_permissions_with_enforcement(
         SandboxEnforcement::from_legacy_sandbox_policy(&sandbox_policy),
@@ -3206,13 +2459,13 @@ async fn build_agent_spawn_config_uses_turn_context_values() {
     expected.base_instructions = Some(base_instructions.text);
     expected.model = Some(turn.model_info.slug.clone());
     expected.model_provider = turn.provider.info().clone();
-    expected.model_reasoning_effort = turn.reasoning_effort.clone();
+    expected.model_reasoning_effort = turn.reasoning_effort;
     expected.model_reasoning_summary = Some(turn.reasoning_summary);
     expected.developer_instructions = turn.developer_instructions.clone();
-    #[allow(deprecated)]
-    {
-        expected.cwd = turn.cwd.clone();
-    }
+    expected.compact_prompt = turn.compact_prompt.clone();
+    expected.permissions.shell_environment_policy = turn.shell_environment_policy.clone();
+    expected.codex_linux_sandbox_exe = turn.codex_linux_sandbox_exe.clone();
+    expected.cwd = turn.cwd.clone();
     expected
         .permissions
         .approval_policy
@@ -3226,6 +2479,22 @@ async fn build_agent_spawn_config_uses_turn_context_values() {
 }
 
 #[tokio::test]
+async fn build_agent_spawn_config_preserves_base_user_instructions() {
+    let (_session, mut turn) = make_session_and_context().await;
+    let mut base_config = (*turn.config).clone();
+    base_config.user_instructions = Some("base-user".to_string());
+    turn.user_instructions = Some("resolved-user".to_string());
+    turn.config = Arc::new(base_config.clone());
+    let base_instructions = BaseInstructions {
+        text: "base".to_string(),
+    };
+
+    let config = build_agent_spawn_config(&base_instructions, &turn).expect("spawn config");
+
+    assert_eq!(config.user_instructions, base_config.user_instructions);
+}
+
+#[tokio::test]
 async fn build_agent_resume_config_clears_base_instructions() {
     let (_session, mut turn) = make_session_and_context().await;
     let mut base_config = (*turn.config).clone();
@@ -3235,19 +2504,19 @@ async fn build_agent_resume_config_clears_base_instructions() {
         .set(AskForApproval::OnRequest)
         .expect("approval policy set");
 
-    let config = build_agent_resume_config(&turn).expect("resume config");
+    let config = build_agent_resume_config(&turn, /*child_depth*/ 0).expect("resume config");
 
     let mut expected = (*turn.config).clone();
     expected.base_instructions = None;
     expected.model = Some(turn.model_info.slug.clone());
     expected.model_provider = turn.provider.info().clone();
-    expected.model_reasoning_effort = turn.reasoning_effort.clone();
+    expected.model_reasoning_effort = turn.reasoning_effort;
     expected.model_reasoning_summary = Some(turn.reasoning_summary);
     expected.developer_instructions = turn.developer_instructions.clone();
-    #[allow(deprecated)]
-    {
-        expected.cwd = turn.cwd.clone();
-    }
+    expected.compact_prompt = turn.compact_prompt.clone();
+    expected.permissions.shell_environment_policy = turn.shell_environment_policy.clone();
+    expected.codex_linux_sandbox_exe = turn.codex_linux_sandbox_exe.clone();
+    expected.cwd = turn.cwd.clone();
     expected
         .permissions
         .approval_policy

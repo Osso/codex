@@ -1,25 +1,17 @@
 pub(crate) mod agent_jobs;
-mod goal;
-pub(crate) mod goal_spec;
-mod unavailable_tool;
 pub(crate) mod agent_jobs_spec;
 pub(crate) mod apply_patch;
 pub(crate) mod apply_patch_spec;
-mod current_time;
 mod dynamic;
 pub(crate) mod extension_tools;
-mod get_context_remaining;
-pub(crate) mod get_context_remaining_spec;
-mod list_available_plugins_to_install;
-pub(crate) mod list_available_plugins_to_install_spec;
+mod goal;
+pub(crate) mod goal_spec;
 mod mcp;
 mod mcp_resource;
 pub(crate) mod mcp_resource_spec;
 pub(crate) mod multi_agents_common;
 pub(crate) mod multi_agents_spec;
 pub(crate) mod multi_agents_v2;
-mod new_context_window;
-pub(crate) mod new_context_window_spec;
 mod plan;
 pub(crate) mod plan_spec;
 mod request_permissions;
@@ -28,11 +20,11 @@ pub(crate) mod request_plugin_install_spec;
 mod request_user_input;
 pub(crate) mod request_user_input_spec;
 pub(crate) mod shell_spec;
-mod sleep;
 mod test_sync;
 pub(crate) mod test_sync_spec;
 mod tool_search;
 pub(crate) mod tool_search_spec;
+mod unavailable_tool;
 pub(crate) mod unified_exec;
 mod view_image;
 pub(crate) mod view_image_spec;
@@ -57,24 +49,22 @@ pub(crate) use crate::tools::code_mode::CodeModeWaitHandler;
 pub use apply_patch::ApplyPatchHandler;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::protocol::AskForApproval;
-pub use current_time::CurrentTimeHandler;
 pub use dynamic::DynamicToolHandler;
-pub use get_context_remaining::GetContextRemainingHandler;
-pub use list_available_plugins_to_install::ListAvailablePluginsToInstallHandler;
+pub use goal::CreateGoalHandler;
+pub use goal::GetGoalHandler;
+pub use goal::UpdateGoalHandler;
 pub use mcp::McpHandler;
 pub use mcp_resource::ListMcpResourceTemplatesHandler;
 pub use mcp_resource::ListMcpResourcesHandler;
 pub use mcp_resource::ReadMcpResourceHandler;
-pub use new_context_window::NewContextWindowHandler;
 pub use plan::PlanHandler;
 pub use request_permissions::RequestPermissionsHandler;
 pub use request_plugin_install::RequestPluginInstallHandler;
 pub use request_user_input::RequestUserInputHandler;
-pub use shell::ShellCommandHandler;
-pub(crate) use shell::ShellCommandHandlerOptions;
-pub use sleep::SleepHandler;
 pub use test_sync::TestSyncHandler;
-pub(crate) use tool_search::ToolSearchHandlerCache;
+pub use tool_search::ToolSearchHandler;
+pub use unavailable_tool::UnavailableToolHandler;
+pub(crate) use unavailable_tool::unavailable_tool_message;
 pub use unified_exec::ExecCommandHandler;
 pub(crate) use unified_exec::ExecCommandHandlerOptions;
 pub use unified_exec::WriteStdinHandler;
@@ -249,8 +239,7 @@ pub(super) fn implicit_granted_permissions(
 
 pub(super) async fn apply_granted_turn_permissions(
     session: &Session,
-    environment_id: &str,
-    cwd: &Path,
+    cwd: &std::path::Path,
     sandbox_permissions: SandboxPermissions,
     additional_permissions: Option<AdditionalPermissionProfile>,
 ) -> EffectiveAdditionalPermissions {
@@ -262,8 +251,8 @@ pub(super) async fn apply_granted_turn_permissions(
         };
     }
 
-    let granted_session_permissions = session.granted_session_permissions(environment_id).await;
-    let granted_turn_permissions = session.granted_turn_permissions(environment_id).await;
+    let granted_session_permissions = session.granted_session_permissions().await;
+    let granted_turn_permissions = session.granted_turn_permissions().await;
     let granted_permissions = merge_permission_profiles(
         granted_session_permissions.as_ref(),
         granted_turn_permissions.as_ref(),
@@ -444,7 +433,7 @@ mod tests {
                         path: FileSystemPath::GlobPattern {
                             pattern: "**/*.env".to_string(),
                         },
-                        access: FileSystemAccessMode::Deny,
+                        access: FileSystemAccessMode::None,
                     },
                 ],
                 glob_scan_max_depth: None,

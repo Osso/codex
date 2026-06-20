@@ -16,6 +16,8 @@ path = "src/bin/config_schema.rs"
 workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
+codex-utils-readiness = { workspace = true }
 codex-tool-api = { workspace = true }
 anyhow = { workspace = true }
 arc-swap = { workspace = true }
