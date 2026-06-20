@@ -420,6 +420,7 @@ async fn maybe_probe_default_daemon_socket(codex_home: &Path) -> Option<Absolute
     if !socket_path.as_path().try_exists().unwrap_or(false) {
         return None;
     }
+
     match tokio::time::timeout(
         AUTO_CONNECT_DAEMON_CONNECT_TIMEOUT,
         tokio::net::UnixStream::connect(socket_path.as_path()),
@@ -430,14 +431,23 @@ async fn maybe_probe_default_daemon_socket(codex_home: &Path) -> Option<Absolute
         Ok(Err(err)) => {
             tracing::debug!(%err, socket_path = %socket_path.display(), "skipping default app-server daemon socket");
             None
+        }
         Err(_) => {
             tracing::debug!(
                 socket_path = %socket_path.display(),
                 timeout_ms = AUTO_CONNECT_DAEMON_CONNECT_TIMEOUT.as_millis(),
                 "timed out probing default app-server daemon socket"
             );
+            None
+        }
+    }
+}
+
 #[cfg(not(unix))]
 async fn maybe_probe_default_daemon_socket(_codex_home: &Path) -> Option<AbsolutePathBuf> {
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn start_app_server(
     target: &AppServerTarget,
