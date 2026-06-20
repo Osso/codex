@@ -1,16 +1,22 @@
 [package]
-edition.workspace = true
-license.workspace = true
 name = "codex-feedback"
 version.workspace = true
-
-[lib]
-doctest = false
-name = "codex_feedback"
-path = "src/lib.rs"
+edition.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
+anyhow = { workspace = true }
+codex-login = { workspace = true }
 codex-protocol = { workspace = true }
+sentry = { version = "0.46" }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+
+[lib]
+doctest = false

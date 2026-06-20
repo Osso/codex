@@ -17,11 +17,13 @@ use crate::engine::command_runner::CommandRunResult;
 use crate::engine::dispatcher;
 use crate::engine::output_parser;
 use crate::schema::PreToolUseCommandInput;
+use crate::schema::SubagentCommandInputFields;
 
 #[derive(Debug, Clone)]
 pub struct PreToolUseRequest {
     pub session_id: ThreadId,
     pub turn_id: String,
+    pub subagent: Option<common::SubagentHookContext>,
     pub cwd: AbsolutePathBuf,
     pub transcript_path: Option<PathBuf>,
     pub model: String,
@@ -38,8 +40,6 @@ pub struct PreToolUseOutcome {
     pub should_block: bool,
     pub block_reason: Option<String>,
     pub additional_contexts: Vec<String>,
-    pub approval_granted: bool,
-    pub approval_required: bool,
     pub updated_input: Option<Value>,
 }
 
@@ -48,8 +48,6 @@ struct PreToolUseHandlerData {
     should_block: bool,
     block_reason: Option<String>,
     additional_contexts_for_model: Vec<String>,
-    approval_granted: bool,
-    approval_required: bool,
     updated_input: Option<Value>,
 }
 
@@ -87,13 +85,11 @@ pub(crate) async fn run(
             should_block: false,
             block_reason: None,
             additional_contexts: Vec::new(),
-            approval_granted: false,
-            approval_required: false,
             updated_input: None,
         };
     }
 
-    let input_json = match command_input_json(&request).await {
+    let input_json = match command_input_json(&request) {
         Ok(input_json) => input_json,
         Err(error) => {
             let hook_events = common::serialization_failure_hook_events_for_tool_use(
@@ -130,10 +126,6 @@ pub(crate) async fn run(
     } else {
         latest_updated_input(&results)
     };
-    let approval_granted =
-        !should_block && results.iter().any(|result| result.data.approval_granted);
-    let approval_required =
-        !should_block && results.iter().any(|result| result.data.approval_required);
 
     PreToolUseOutcome {
         hook_events: results
@@ -145,8 +137,6 @@ pub(crate) async fn run(
         should_block,
         block_reason,
         additional_contexts,
-        approval_granted,
-        approval_required,
         updated_input,
     }
 }
@@ -173,27 +163,25 @@ fn latest_updated_input(
 
 /// Serializes command stdin for a selected `PreToolUse` hook.
 ///
-/// Handler selection may include internal matcher aliases. Hook stdin generally
-/// keeps the canonical `tool_name`; single-file `apply_patch` inputs are
-/// translated to Claude-compatible `Write` payloads for existing hook scripts.
-/// Shell-like tools pass `{ "command": ... }` as `tool_input`; MCP tools pass
-/// their resolved JSON arguments.
-async fn command_input_json(request: &PreToolUseRequest) -> Result<String, serde_json::Error> {
-    let (tool_name, tool_input) =
-        common::command_input_tool_fields(&request.tool_name, &request.tool_input, &request.cwd)
-            .await;
+/// Handler selection may include internal matcher aliases, but hook stdin keeps
+/// the canonical `tool_name` so audit logs and downstream policy decisions stay
+/// stable. Shell-like tools pass `{ "command": ... }` as `tool_input`; MCP
+/// tools pass their resolved JSON arguments.
+fn command_input_json(request: &PreToolUseRequest) -> Result<String, serde_json::Error> {
+    let subagent = SubagentCommandInputFields::from(request.subagent.as_ref());
     serde_json::to_string(&PreToolUseCommandInput {
         session_id: request.session_id.to_string(),
         turn_id: request.turn_id.clone(),
+        agent_id: subagent.agent_id,
+        agent_type: subagent.agent_type,
         transcript_path: crate::schema::NullableString::from_path(request.transcript_path.clone()),
         cwd: request.cwd.display().to_string(),
         hook_event_name: "PreToolUse".to_string(),
         model: request.model.clone(),
         permission_mode: request.permission_mode.clone(),
-        tool_name,
-        tool_input,
+        tool_name: request.tool_name.clone(),
+        tool_input: request.tool_input.clone(),
         tool_use_id: request.tool_use_id.clone(),
-        supports_updated_input: true,
     })
 }
 
@@ -207,8 +195,6 @@ fn parse_completed(
     let mut should_block = false;
     let mut block_reason = None;
     let mut additional_contexts_for_model = Vec::new();
-    let mut approval_granted = false;
-    let mut approval_required = false;
     let mut updated_input = None;
 
     match run_result.error.as_deref() {
@@ -254,8 +240,6 @@ fn parse_completed(
                             });
                         }
                         if !should_block {
-                            approval_granted = parsed.approval_granted;
-                            approval_required = parsed.approval_required;
                             updated_input = parsed.updated_input;
                         }
                     }
@@ -312,8 +296,6 @@ fn parse_completed(
             should_block,
             block_reason,
             additional_contexts_for_model,
-            approval_granted,
-            approval_required,
             updated_input,
         },
         completion_order: 0,
@@ -326,16 +308,12 @@ fn serialization_failure_outcome(hook_events: Vec<HookCompletedEvent>) -> PreToo
         should_block: false,
         block_reason: None,
         additional_contexts: Vec::new(),
-        approval_granted: false,
-        approval_required: false,
         updated_input: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use codex_protocol::ThreadId;
     use codex_protocol::protocol::HookEventName;
     use codex_protocol::protocol::HookOutputEntry;
@@ -354,62 +332,16 @@ mod tests {
     use crate::engine::command_runner::CommandRunResult;
     use crate::events::common;
 
-    #[tokio::test]
-    async fn command_input_uses_request_tool_name() {
+    #[test]
+    fn command_input_uses_request_tool_name() {
         let mut request = request_for_tool_use("call-apply-patch");
         request.tool_name = "apply_patch".to_string();
 
-        let input_json = command_input_json(&request)
-            .await
-            .expect("serialize command input");
+        let input_json = command_input_json(&request).expect("serialize command input");
         let input: serde_json::Value =
             serde_json::from_str(&input_json).expect("parse command input");
 
         assert_eq!(input["tool_name"], "apply_patch");
-    }
-
-    #[tokio::test]
-    async fn command_input_advertises_updated_input_support() {
-        let request = request_for_tool_use("call-exec");
-
-        let input_json = command_input_json(&request)
-            .await
-            .expect("serialize command input");
-        let input: serde_json::Value =
-            serde_json::from_str(&input_json).expect("parse command input");
-
-        assert_eq!(input["supports_updated_input"], true);
-    }
-
-    #[tokio::test]
-    async fn command_input_translates_single_file_apply_patch_for_claude_write_hooks() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let file_path = dir.path().join("main.rs");
-        fs::write(&file_path, "fn keep() {\n    println!(\"before\");\n}\n")
-            .expect("write original file");
-
-        let mut request = request_for_tool_use("call-apply-patch");
-        request.cwd = dir.path().to_path_buf().abs();
-        request.tool_name = "apply_patch".to_string();
-        request.tool_input = serde_json::json!({
-            "command": "*** Begin Patch\n*** Update File: main.rs\n@@\n-fn keep() {\n-    println!(\"before\");\n-}\n+fn keep() {\n+    println!(\"after\");\n+}\n*** End Patch\n",
-        });
-
-        let input_json = command_input_json(&request)
-            .await
-            .expect("serialize command input");
-        let input: serde_json::Value =
-            serde_json::from_str(&input_json).expect("parse command input");
-
-        assert_eq!(input["tool_name"], "Write");
-        assert_eq!(
-            input["tool_input"]["file_path"],
-            file_path.display().to_string()
-        );
-        assert_eq!(
-            input["tool_input"]["content"],
-            "fn keep() {\n    println!(\"after\");\n}\n"
-        );
     }
 
     #[test]
@@ -430,8 +362,6 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: false,
-                approval_required: false,
                 updated_input: None,
             }
         );
@@ -463,8 +393,6 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: true,
-                approval_required: false,
                 updated_input: Some(serde_json::json!({ "command": "echo rewritten" })),
             }
         );
@@ -502,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn permission_decision_allow_without_updated_input_grants_approval() {
+    fn permission_decision_allow_without_updated_input_fails_open() {
         let parsed = parse_completed(
             &handler(),
             run_result(
@@ -519,13 +447,17 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: true,
-                approval_required: false,
                 updated_input: None,
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
-        assert_eq!(parsed.completed.run.entries, vec![]);
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
+        assert_eq!(
+            parsed.completed.run.entries,
+            vec![HookOutputEntry {
+                kind: HookOutputEntryKind::Error,
+                text: "PreToolUse hook returned unsupported permissionDecision:allow".to_string(),
+            }]
+        );
     }
 
     #[test]
@@ -546,8 +478,6 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: false,
-                approval_required: false,
                 updated_input: None,
             }
         );
@@ -579,8 +509,6 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: vec!["remember this".to_string()],
-                approval_granted: false,
-                approval_required: false,
                 updated_input: None,
             }
         );
@@ -601,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn permission_decision_ask_continues_with_approval_required() {
+    fn unsupported_permission_decision_fails_open() {
         let parsed = parse_completed(
             &handler(),
             run_result(
@@ -618,44 +546,21 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: false,
-                approval_required: true,
                 updated_input: None,
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
-        assert_eq!(parsed.completed.run.entries, vec![]);
-    }
-
-    #[test]
-    fn permission_decision_ask_can_update_input_with_approval_required() {
-        let parsed = parse_completed(
-            &handler(),
-            run_result(
-                Some(0),
-                r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","updatedInput":{"command":"echo rewritten"}}}"#,
-                "",
-            ),
-            Some("turn-1".to_string()),
-        );
-
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
         assert_eq!(
-            parsed.data,
-            PreToolUseHandlerData {
-                should_block: false,
-                block_reason: None,
-                additional_contexts_for_model: Vec::new(),
-                approval_granted: false,
-                approval_required: true,
-                updated_input: Some(serde_json::json!({ "command": "echo rewritten" })),
-            }
+            parsed.completed.run.entries,
+            vec![HookOutputEntry {
+                kind: HookOutputEntryKind::Error,
+                text: "PreToolUse hook returned unsupported permissionDecision:ask".to_string(),
+            }]
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
-        assert_eq!(parsed.completed.run.entries, vec![]);
     }
 
     #[test]
-    fn deprecated_approve_decision_grants_approval() {
+    fn deprecated_approve_decision_fails_open() {
         let parsed = parse_completed(
             &handler(),
             run_result(Some(0), r#"{"decision":"approve"}"#, ""),
@@ -668,13 +573,17 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: true,
-                approval_required: false,
                 updated_input: None,
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
-        assert_eq!(parsed.completed.run.entries, vec![]);
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
+        assert_eq!(
+            parsed.completed.run.entries,
+            vec![HookOutputEntry {
+                kind: HookOutputEntryKind::Error,
+                text: "PreToolUse hook returned unsupported decision:approve".to_string(),
+            }]
+        );
     }
 
     #[test]
@@ -695,8 +604,6 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: vec!["nope".to_string()],
-                approval_granted: false,
-                approval_required: false,
                 updated_input: None,
             }
         );
@@ -730,8 +637,6 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: false,
-                approval_required: false,
                 updated_input: None,
             }
         );
@@ -753,8 +658,6 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: false,
-                approval_required: false,
                 updated_input: None,
             }
         );
@@ -782,8 +685,6 @@ mod tests {
                 should_block: true,
                 block_reason: Some("blocked by policy".to_string()),
                 additional_contexts_for_model: Vec::new(),
-                approval_granted: false,
-                approval_required: false,
                 updated_input: None,
             }
         );
@@ -867,6 +768,7 @@ mod tests {
         super::PreToolUseRequest {
             session_id: ThreadId::new(),
             turn_id: "turn-1".to_string(),
+            subagent: None,
             cwd: test_path_buf("/tmp").abs(),
             transcript_path: None,
             model: "gpt-test".to_string(),

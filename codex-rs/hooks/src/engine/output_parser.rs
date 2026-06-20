@@ -17,8 +17,6 @@ pub(crate) struct PreToolUseOutput {
     pub universal: UniversalOutput,
     pub block_reason: Option<String>,
     pub additional_context: Option<String>,
-    pub approval_granted: bool,
-    pub approval_required: bool,
     pub updated_input: Option<serde_json::Value>,
     pub invalid_reason: Option<String>,
 }
@@ -61,7 +59,6 @@ pub(crate) struct StopOutput {
     pub should_block: bool,
     pub reason: Option<String>,
     pub invalid_block_reason: Option<String>,
-    pub additional_context: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -89,17 +86,36 @@ use crate::schema::PreToolUseDecisionWire;
 use crate::schema::PreToolUsePermissionDecisionWire;
 use crate::schema::SessionStartCommandOutputWire;
 use crate::schema::StopCommandOutputWire;
+use crate::schema::SubagentStartCommandOutputWire;
+use crate::schema::SubagentStopCommandOutputWire;
 use crate::schema::UserPromptSubmitCommandOutputWire;
 
 pub(crate) fn parse_session_start(stdout: &str) -> Option<SessionStartOutput> {
     let wire: SessionStartCommandOutputWire = parse_json(stdout)?;
-    let additional_context = wire
-        .hook_specific_output
-        .and_then(|output| output.additional_context);
-    Some(SessionStartOutput {
-        universal: UniversalOutput::from(wire.universal),
+    Some(session_start_output(
+        wire.universal,
+        wire.hook_specific_output
+            .and_then(|output| output.additional_context),
+    ))
+}
+
+pub(crate) fn parse_subagent_start(stdout: &str) -> Option<SessionStartOutput> {
+    let wire: SubagentStartCommandOutputWire = parse_json(stdout)?;
+    Some(session_start_output(
+        wire.universal,
+        wire.hook_specific_output
+            .and_then(|output| output.additional_context),
+    ))
+}
+
+fn session_start_output(
+    universal: HookUniversalOutputWire,
+    additional_context: Option<String>,
+) -> SessionStartOutput {
+    SessionStartOutput {
+        universal: UniversalOutput::from(universal),
         additional_context,
-    })
+    }
 }
 
 pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
@@ -107,23 +123,8 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
         universal: universal_wire,
         decision,
         reason,
-        permission_decision,
-        permission_decision_reason,
-        updated_input: top_level_updated_input,
-        mut hook_specific_output,
+        hook_specific_output,
     } = parse_json(stdout)?;
-    if permission_decision.is_some()
-        || permission_decision_reason.is_some()
-        || top_level_updated_input.is_some()
-    {
-        hook_specific_output = Some(crate::schema::PreToolUseHookSpecificOutputWire {
-            hook_event_name: crate::schema::HookEventNameWire::PreToolUse,
-            permission_decision,
-            permission_decision_reason,
-            updated_input: top_level_updated_input,
-            additional_context: hook_specific_output.and_then(|output| output.additional_context),
-        });
-    }
     let universal = UniversalOutput::from(universal_wire);
     let hook_specific_output = hook_specific_output.as_ref();
     let additional_context =
@@ -162,9 +163,7 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
         hook_specific_output.and_then(|output| {
             matches!(
                 output.permission_decision,
-                Some(
-                    PreToolUsePermissionDecisionWire::Allow | PreToolUsePermissionDecisionWire::Ask
-                )
+                Some(PreToolUsePermissionDecisionWire::Allow)
             )
             .then(|| output.updated_input.clone())
             .flatten()
@@ -172,28 +171,11 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
     } else {
         None
     };
-    let approval_granted = invalid_reason.is_none()
-        && (matches!(decision, Some(PreToolUseDecisionWire::Approve))
-            || hook_specific_output.is_some_and(|output| {
-                matches!(
-                    output.permission_decision,
-                    Some(PreToolUsePermissionDecisionWire::Allow)
-                )
-            }));
-    let approval_required = invalid_reason.is_none()
-        && hook_specific_output.is_some_and(|output| {
-            matches!(
-                output.permission_decision,
-                Some(PreToolUsePermissionDecisionWire::Ask)
-            )
-        });
 
     Some(PreToolUseOutput {
         universal,
         block_reason,
         additional_context,
-        approval_granted,
-        approval_required,
         updated_input,
         invalid_reason,
     })
@@ -300,25 +282,46 @@ pub(crate) fn parse_user_prompt_submit(stdout: &str) -> Option<UserPromptSubmitO
 
 pub(crate) fn parse_stop(stdout: &str) -> Option<StopOutput> {
     let wire: StopCommandOutputWire = parse_json(stdout)?;
-    let should_block = matches!(wire.decision, Some(BlockDecisionWire::Block));
+    Some(stop_output(
+        wire.universal,
+        wire.decision,
+        wire.reason,
+        "Stop",
+    ))
+}
+
+pub(crate) fn parse_subagent_stop(stdout: &str) -> Option<StopOutput> {
+    let wire: SubagentStopCommandOutputWire = parse_json(stdout)?;
+    Some(stop_output(
+        wire.universal,
+        wire.decision,
+        wire.reason,
+        "SubagentStop",
+    ))
+}
+
+fn stop_output(
+    universal: HookUniversalOutputWire,
+    decision: Option<BlockDecisionWire>,
+    reason: Option<String>,
+    event_name: &str,
+) -> StopOutput {
+    let should_block = matches!(decision, Some(BlockDecisionWire::Block));
     let invalid_block_reason = if should_block
-        && match wire.reason.as_deref() {
+        && match reason.as_deref() {
             Some(reason) => reason.trim().is_empty(),
             None => true,
         } {
-        Some(invalid_block_message("Stop"))
+        Some(invalid_block_message(event_name))
     } else {
         None
     };
-    Some(StopOutput {
-        universal: UniversalOutput::from(wire.universal),
+    StopOutput {
+        universal: UniversalOutput::from(universal),
         should_block: should_block && invalid_block_reason.is_none(),
-        reason: wire.reason,
-        additional_context: wire
-            .hook_specific_output
-            .and_then(|output| output.additional_context),
+        reason,
         invalid_block_reason,
-    })
+    }
 }
 
 impl From<HookUniversalOutputWire> for UniversalOutput {
@@ -434,17 +437,20 @@ fn unsupported_pre_tool_use_hook_specific_output(
     if output.updated_input.is_some()
         && !matches!(
             output.permission_decision,
-            Some(PreToolUsePermissionDecisionWire::Allow | PreToolUsePermissionDecisionWire::Ask)
+            Some(PreToolUsePermissionDecisionWire::Allow)
         )
     {
-        Some(
-            "PreToolUse hook returned updatedInput without permissionDecision:allow or ask"
-                .to_string(),
-        )
+        Some("PreToolUse hook returned updatedInput without permissionDecision:allow".to_string())
     } else {
         match output.permission_decision {
-            Some(PreToolUsePermissionDecisionWire::Allow) => None,
-            Some(PreToolUsePermissionDecisionWire::Ask) => None,
+            Some(PreToolUsePermissionDecisionWire::Allow) => {
+                output.updated_input.is_none().then(|| {
+                    "PreToolUse hook returned unsupported permissionDecision:allow".to_string()
+                })
+            }
+            Some(PreToolUsePermissionDecisionWire::Ask) => {
+                Some("PreToolUse hook returned unsupported permissionDecision:ask".to_string())
+            }
             Some(PreToolUsePermissionDecisionWire::Deny) => {
                 if output
                     .permission_decision_reason
@@ -473,7 +479,9 @@ fn unsupported_pre_tool_use_legacy_decision(
     reason: Option<&str>,
 ) -> Option<String> {
     match decision {
-        Some(PreToolUseDecisionWire::Approve) => None,
+        Some(PreToolUseDecisionWire::Approve) => {
+            Some("PreToolUse hook returned unsupported decision:approve".to_string())
+        }
         Some(PreToolUseDecisionWire::Block) => {
             if reason.and_then(trimmed_reason).is_none() {
                 Some(invalid_block_message("PreToolUse"))
@@ -511,30 +519,6 @@ mod tests {
     use serde_json::json;
 
     use super::parse_permission_request;
-    use super::parse_pre_tool_use;
-
-    #[test]
-    fn pre_tool_use_accepts_claude_allow_with_updated_input() {
-        let parsed = parse_pre_tool_use(
-            &json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "allow",
-                    "permissionDecisionReason": "ls: main thread allowed",
-                    "updatedInput": {
-                        "command": "rtk ls"
-                    }
-                }
-            })
-            .to_string(),
-        )
-        .expect("pre-tool-use hook output should parse");
-
-        assert_eq!(parsed.invalid_reason, None);
-        assert_eq!(parsed.approval_granted, true);
-        assert_eq!(parsed.approval_required, false);
-        assert_eq!(parsed.updated_input, Some(json!({ "command": "rtk ls" })));
-    }
 
     #[test]
     fn permission_request_rejects_reserved_updated_input_field() {
