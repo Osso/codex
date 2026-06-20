@@ -538,6 +538,7 @@ impl AnalyticsEventsClient {
     pub fn track_plugin_enabled(&self, _plugin: PluginTelemetryMetadata) {}
 
     pub fn track_plugin_disabled(&self, _plugin: PluginTelemetryMetadata) {}
+    pub fn track_plugin_install_failed(&self, _plugin: PluginTelemetryMetadata, _error: String) {}
 
     pub fn track_response(
         &self,

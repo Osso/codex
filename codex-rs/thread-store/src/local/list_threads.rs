@@ -239,6 +239,7 @@ async fn list_state_db_threads(
         params.allowed_sources.as_slice(),
         params.model_providers.as_deref(),
         params.cwd_filters.as_deref(),
+        None,
         params.archived,
         params.search_term.as_deref(),
     )
