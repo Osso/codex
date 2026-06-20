@@ -321,6 +321,9 @@ fn config_toml_source_path(layer: &ConfigLayerEntry) -> AbsolutePathBuf {
         ConfigLayerSource::System { file, .. }
         | ConfigLayerSource::User { file, .. }
         | ConfigLayerSource::LegacyManagedConfigTomlFromFile { file, .. } => file.clone(),
+        ConfigLayerSource::EnterpriseManaged { id, .. } => {
+            synthetic_layer_path(&format!("<enterprise:{id}>/{CONFIG_TOML_FILE}"))
+        }
         ConfigLayerSource::Project { dot_codex_folder } => dot_codex_folder.join(CONFIG_TOML_FILE),
         ConfigLayerSource::Mdm { domain, key } => {
             synthetic_layer_path(&format!("<mdm:{domain}:{key}>/{CONFIG_TOML_FILE}"))
@@ -577,7 +580,7 @@ fn hook_source_for_requirement_source(source: Option<&RequirementSource>) -> Hoo
         Some(RequirementSource::LegacyManagedConfigTomlFromMdm) => {
             HookSource::LegacyManagedConfigMdm
         }
-        Some(RequirementSource::Unknown) | None => HookSource::Unknown,
+        _ => HookSource::Unknown,
     }
 }
 

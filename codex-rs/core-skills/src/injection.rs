@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use codex_otel::SessionTelemetry;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -77,7 +78,7 @@ pub async fn build_skill_injections(
         let path = PathUri::from_abs_path(&skill.path_to_skills_md);
         match fs.read_file_text(&path, /*sandbox*/ None).await {
             Ok(contents) => {
-                emit_skill_injected_metric(skill, "ok");
+                emit_skill_injected_metric(None, skill, "ok");
                 invocations.push(SkillInvocation {
                     skill_name: skill.name.clone(),
                     skill_scope: skill.scope,
@@ -91,7 +92,7 @@ pub async fn build_skill_injections(
                 });
             }
             Err(err) => {
-                emit_skill_injected_metric(skill, "error");
+                emit_skill_injected_metric(None, skill, "error");
                 let message = format!(
                     "Failed to load skill {name} at {path}: {err:#}",
                     name = skill.name,

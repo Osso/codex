@@ -227,7 +227,7 @@ fn approval_text(
         sections.join("\n\n")
     };
     let text = match approval_policy {
-        AskForApproval::Never => APPROVAL_POLICY_NEVER.to_string(),
+        AskForApproval::Never | AskForApproval::AutoApprove => APPROVAL_POLICY_NEVER.to_string(),
         AskForApproval::UnlessTrusted => {
             with_request_permissions_tool(APPROVAL_POLICY_UNLESS_TRUSTED)
         }
