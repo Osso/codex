@@ -52,6 +52,9 @@ pub fn builtin_approval_presets() -> Vec<ApprovalPreset> {
             label: "No Prompts",
             description: "Codex can read and edit files in the current workspace, and run commands. Approval-required actions are rejected instead of shown.",
             approval: AskForApproval::Never,
+            active_permission_profile: ActivePermissionProfile::new(
+                BUILT_IN_PERMISSION_PROFILE_WORKSPACE,
+            ),
             permission_profile: PermissionProfile::workspace_write(),
         },
         ApprovalPreset {
