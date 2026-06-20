@@ -831,13 +831,12 @@ impl TurnRequestProcessor {
         let additional_context = map_additional_context(params.additional_context);
 
         let turn_id = thread
-            .steer_input_with_id(
+            .steer_input(
                 mapped_items,
                 additional_context,
                 Some(&params.expected_turn_id),
                 params.client_user_message_id,
                 params.responsesapi_client_metadata,
-                params.steer_id,
             )
             .await
             .map_err(|err| {

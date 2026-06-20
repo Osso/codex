@@ -1921,10 +1921,19 @@ fn migration_metric_tags(
 }
 
 fn emit_migration_metric(
-    _metric_name: &str,
-    _item_type: ExternalAgentConfigMigrationItemType,
-    _skills_count: Option<usize>,
+    metric_name: &str,
+    item_type: ExternalAgentConfigMigrationItemType,
+    skills_count: Option<usize>,
 ) {
+    let Some(metrics) = codex_otel::global() else {
+        return;
+    };
+    let tags = migration_metric_tags(item_type, skills_count);
+    let tag_refs = tags
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect::<Vec<_>>();
+    let _ = metrics.counter(metric_name, /*inc*/ 1, &tag_refs);
 }
 
 #[cfg(test)]

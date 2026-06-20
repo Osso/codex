@@ -14,6 +14,7 @@ use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ServerRequestPayload;
 use codex_app_server_protocol::ServerResponse;
+use codex_otel::span_w3c_trace_context;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::W3cTraceContext;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
@@ -67,7 +68,7 @@ impl RequestContext {
     }
 
     pub(crate) fn request_trace(&self) -> Option<W3cTraceContext> {
-        self.parent_trace.clone()
+        span_w3c_trace_context(&self.span).or_else(|| self.parent_trace.clone())
     }
 
     pub(crate) fn span(&self) -> Span {

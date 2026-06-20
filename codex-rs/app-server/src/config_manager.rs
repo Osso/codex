@@ -47,24 +47,6 @@ impl ConfigManager {
         arg0_paths: Arg0DispatchPaths,
         thread_config_loader: Arc<dyn ThreadConfigLoader>,
     ) -> Self {
-        Self::new_with_host_name(
-            codex_home,
-            cli_overrides,
-            loader_overrides,
-            arg0_paths,
-            thread_config_loader,
-            codex_config::host_name(),
-        )
-    }
-
-    fn new_with_host_name(
-        codex_home: PathBuf,
-        cli_overrides: Vec<(String, TomlValue)>,
-        loader_overrides: LoaderOverrides,
-        arg0_paths: Arg0DispatchPaths,
-        thread_config_loader: Arc<dyn ThreadConfigLoader>,
-        _host_name: Option<String>,
-    ) -> Self {
         Self {
             codex_home,
             cli_overrides: Arc::new(RwLock::new(cli_overrides)),
@@ -132,13 +114,6 @@ impl ConfigManager {
         } else {
             warn!("failed to update thread config loader");
         }
-    }
-
-    pub(crate) fn replace_cloud_requirements_loader(
-        &self,
-        _auth_manager: Arc<AuthManager>,
-        _chatgpt_base_url: String,
-    ) {
     }
 
     fn current_thread_config_loader(&self) -> Arc<dyn ThreadConfigLoader> {

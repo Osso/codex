@@ -134,8 +134,8 @@ fn determine_windows_sandbox_readiness(config: &Config) -> WindowsSandboxReadine
     }
 
     determine_windows_sandbox_readiness_from_state(
-        windows_sandbox_level_from_config(config),
-        /*sandbox_setup_is_complete*/ false,
+        WindowsSandboxLevel::from_config(config),
+        sandbox_setup_is_complete(config.codex_home.as_path()),
     )
 }
 
