@@ -113,7 +113,6 @@ members = [
     "codex-experimental-api-macros",
     "plugin",
     "model-provider",
-    "hostrun-adapter",
 ]
 default-members = ["cli"]
 resolver = "2"
@@ -189,7 +188,6 @@ codex-install-context = { path = "install-context" }
 codex-file-search = { path = "file-search" }
 codex-file-watcher = { path = "file-watcher" }
 codex-git-utils = { path = "git-utils" }
-codex-hostrun-adapter = { path = "hostrun-adapter" }
 codex-hooks = { path = "hooks" }
 hostrun = { path = "../../hostrun" }
 codex-keyring-store = { path = "keyring-store" }

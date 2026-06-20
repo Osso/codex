@@ -2433,13 +2433,8 @@ dependencies = [
 name = "codex-extension-api"
 version = "0.0.0"
 dependencies = [
- "codex-config",
- "codex-context-fragments",
  "codex-protocol",
- "codex-tools",
- "codex-utils-absolute-path",
- "pretty_assertions",
- "tokio",
+ "codex-tool-api",
 ]
 
 [[package]]
