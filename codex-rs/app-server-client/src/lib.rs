@@ -57,6 +57,7 @@ use codex_core::personality_migration::PersonalityMigrationStatus;
 use codex_core::personality_migration::maybe_migrate_personality;
 pub use codex_exec_server::EnvironmentManager;
 pub use codex_exec_server::ExecServerRuntimePaths;
+use codex_feedback::CodexFeedback;
 use codex_protocol::protocol::SessionSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::de::DeserializeOwned;
@@ -79,9 +80,6 @@ pub use crate::remote::RemoteAppServerEndpoint;
 pub mod legacy_core {
     pub use codex_core::check_execpolicy_for_warnings;
     pub use codex_core::format_exec_policy_error_with_source;
-    pub use codex_core::web_search_detail;
-    pub use codex_message_history::history_metadata as message_history_metadata;
-    pub use codex_message_history::lookup as lookup_message_history_entry;
 
     pub mod config {
         pub use codex_core::config::*;
@@ -402,6 +400,7 @@ impl InProcessClientStartArgs {
             strict_config: self.strict_config,
             cloud_config_bundle: self.cloud_config_bundle,
             thread_config_loader,
+            feedback: self.feedback,
             log_db: self.log_db,
             state_db: self.state_db,
             environment_manager: self.environment_manager,
@@ -2224,7 +2223,7 @@ mod tests {
                     .expect("runtime paths"),
                 ),
             )
-            .expect("runtime paths"),
+            .await,
         );
 
         let runtime_args = InProcessClientStartArgs {
@@ -2266,7 +2265,8 @@ mod tests {
             runtime_args
                 .environment_manager
                 .default_environment()
-                .is_some()
+                .expect("default environment")
+                .is_remote()
         );
     }
 
