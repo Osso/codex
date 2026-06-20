@@ -2838,6 +2838,7 @@ dependencies = [
  "codex-otel",
  "codex-protocol",
  "codex-rollout",
+ "codex-rollout-trace",
  "codex-secrets",
  "codex-state",
  "codex-terminal-detection",
