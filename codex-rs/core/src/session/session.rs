@@ -767,7 +767,7 @@ impl Session {
                 model: Some(session_model.clone()),
                 slug: Some(session_model),
             };
-            config.features.emit_metrics(&session_telemetry);
+            config.features.emit_metrics();
             session_telemetry.counter(
                 THREAD_STARTED_METRIC,
                 /*inc*/ 1,

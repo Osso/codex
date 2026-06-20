@@ -295,6 +295,7 @@ pub(crate) async fn prepare_unified_exec_zsh_fork(
         .map_err(|err| ToolError::Rejected(err.to_string()))?;
     let command_executor = CoreShellCommandExecutor {
         command: exec_request.command.clone(),
+        use_legacy_landlock: false,
         cwd,
         permission_profile: exec_request.permission_profile.clone(),
         file_system_sandbox_policy: exec_request.file_system_sandbox_policy.clone(),
