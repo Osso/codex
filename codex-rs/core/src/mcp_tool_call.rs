@@ -745,6 +745,7 @@ async fn augment_mcp_tool_request_meta_with_sandbox_state(
     let permission_profile = turn_context.permission_profile();
     let sandbox_state = serde_json::to_value(SandboxState {
         permission_profile: Some(permission_profile),
+        use_legacy_landlock: false,
         codex_linux_sandbox_exe: turn_context.config.codex_linux_sandbox_exe.clone(),
         sandbox_cwd,
     })?;

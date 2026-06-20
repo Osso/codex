@@ -183,6 +183,7 @@ pub(super) async fn try_run_zsh_fork(
         .map_err(|err| ToolError::Rejected(err.to_string()))?;
     let command_executor = CoreShellCommandExecutor {
         command,
+        use_legacy_landlock: false,
         cwd: sandbox_cwd,
         permission_profile,
         file_system_sandbox_policy,

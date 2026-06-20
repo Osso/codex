@@ -697,7 +697,7 @@ pub(crate) fn render_decision_for_unmatched_command(
     }
 
     match approval_policy {
-        AskForApproval::Never | AskForApproval::OnFailure => {
+        AskForApproval::Never | AskForApproval::AutoApprove | AskForApproval::OnFailure => {
             // We allow the command to run, relying on the sandbox for
             // protection.
             Decision::Allow
