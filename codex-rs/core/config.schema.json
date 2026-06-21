@@ -453,6 +453,9 @@
             "browser_use_external": {
               "type": "boolean"
             },
+            "child_agents_md": {
+              "type": "boolean"
+            },
             "chronicle": {
               "type": "boolean"
             },
@@ -487,12 +490,6 @@
               "type": "boolean"
             },
             "deferred_executor": {
-              "type": "boolean"
-            },
-            "elevated_windows_sandbox": {
-              "type": "boolean"
-            },
-            "enable_experimental_windows_sandbox": {
               "type": "boolean"
             },
             "enable_fanout": {
@@ -621,6 +618,9 @@
             "respect_system_proxy": {
               "type": "boolean"
             },
+            "responses_websocket_response_processed": {
+              "type": "boolean"
+            },
             "responses_websockets": {
               "type": "boolean"
             },
@@ -655,9 +655,6 @@
               "type": "boolean"
             },
             "sleep_tool": {
-              "type": "boolean"
-            },
-            "sqlite": {
               "type": "boolean"
             },
             "standalone_web_search": {
@@ -708,10 +705,13 @@
             "use_agent_identity": {
               "type": "boolean"
             },
-            "use_legacy_landlock": {
+            "use_linux_sandbox_bwrap": {
               "type": "boolean"
             },
-            "use_linux_sandbox_bwrap": {
+            "web_search_cached": {
+              "type": "boolean"
+            },
+            "web_search_request": {
               "type": "boolean"
             },
             "workspace_dependencies": {
@@ -4693,6 +4693,9 @@
         "browser_use_external": {
           "type": "boolean"
         },
+        "child_agents_md": {
+          "type": "boolean"
+        },
         "chronicle": {
           "type": "boolean"
         },
@@ -4727,12 +4730,6 @@
           "type": "boolean"
         },
         "deferred_executor": {
-          "type": "boolean"
-        },
-        "elevated_windows_sandbox": {
-          "type": "boolean"
-        },
-        "enable_experimental_windows_sandbox": {
           "type": "boolean"
         },
         "enable_fanout": {
@@ -4861,6 +4858,9 @@
         "respect_system_proxy": {
           "type": "boolean"
         },
+        "responses_websocket_response_processed": {
+          "type": "boolean"
+        },
         "responses_websockets": {
           "type": "boolean"
         },
@@ -4895,9 +4895,6 @@
           "type": "boolean"
         },
         "sleep_tool": {
-          "type": "boolean"
-        },
-        "sqlite": {
           "type": "boolean"
         },
         "standalone_web_search": {
@@ -4948,10 +4945,13 @@
         "use_agent_identity": {
           "type": "boolean"
         },
-        "use_legacy_landlock": {
+        "use_linux_sandbox_bwrap": {
           "type": "boolean"
         },
-        "use_linux_sandbox_bwrap": {
+        "web_search_cached": {
+          "type": "boolean"
+        },
+        "web_search_request": {
           "type": "boolean"
         },
         "workspace_dependencies": {
@@ -5191,7 +5191,7 @@
       "type": "string"
     },
     "oss_provider": {
-      "description": "Preferred OSS provider for local models, e.g. \"ollama\".",
+      "description": "Preferred OSS provider for local models, e.g. \"lmstudio\" or \"ollama\".",
       "type": "string"
     },
     "otel": {

@@ -2496,6 +2496,8 @@ dependencies = [
  "pretty_assertions",
  "schemars 0.8.22",
  "serde",
+ "strum 0.27.2",
+ "strum_macros 0.28.0",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
 ]

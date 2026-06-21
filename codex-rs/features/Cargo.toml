@@ -21,3 +21,5 @@ tracing = { workspace = true, features = ["log"] }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
+strum = { workspace = true }
+strum_macros = { workspace = true }

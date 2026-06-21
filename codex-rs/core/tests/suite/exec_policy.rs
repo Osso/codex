@@ -97,14 +97,6 @@ async fn unified_exec_disabled_windows_sandbox_rejects_managed_read_only_command
             .features
             .enable(Feature::UnifiedExec)
             .expect("test config should allow feature update");
-        config
-            .features
-            .disable(Feature::WindowsSandbox)
-            .expect("test config should allow feature update");
-        config
-            .features
-            .disable(Feature::WindowsSandboxElevated)
-            .expect("test config should allow feature update");
         config.set_windows_sandbox_enabled(false);
         config.set_windows_elevated_sandbox_enabled(false);
     });

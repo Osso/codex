@@ -306,7 +306,7 @@ async fn run_command_under_sandbox(
             let codex_linux_sandbox_exe = config
                 .codex_linux_sandbox_exe
                 .expect("codex-linux-sandbox executable not found");
-            let use_legacy_landlock = config.features.use_legacy_landlock();
+            let use_legacy_landlock = false;
             let network_sandbox_policy = runtime_permission_profile.network_sandbox_policy();
             let args = create_linux_sandbox_command_args_for_permission_profile(
                 command,
@@ -381,7 +381,7 @@ async fn run_command_under_windows_session(
         command,
         cwd: cwd.as_path(),
         env_map: env,
-        windows_sandbox_level: WindowsSandboxLevel::from_config(config),
+        windows_sandbox_level: windows_sandbox_level_from_config(config),
         proxy_enforced: false,
         timeout_ms: None,
         read_roots_override: None,

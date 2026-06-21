@@ -3,9 +3,6 @@ use crate::config::edit::ConfigEditsBuilder;
 use crate::path_utils::normalize_for_native_workdir;
 use crate::unified_exec::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
 use crate::unified_exec::MIN_EMPTY_YIELD_TIME_MS;
-use crate::windows_sandbox::WindowsSandboxLevelExt;
-use crate::windows_sandbox::resolve_windows_sandbox_mode;
-use crate::windows_sandbox::resolve_windows_sandbox_private_desktop;
 use codex_config::CloudConfigBundleLoader;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
@@ -2965,13 +2962,7 @@ impl Config {
         let configured_windows_sandbox_mode = resolve_windows_sandbox_mode(&cfg);
         // Keep the configured mode separate so a requirement-constrained mode
         // does not look like it was explicitly selected in config.
-        let selected_windows_sandbox_mode = configured_windows_sandbox_mode.or_else(|| {
-            match WindowsSandboxLevel::from_features(&features) {
-                WindowsSandboxLevel::Elevated => Some(WindowsSandboxModeToml::Elevated),
-                WindowsSandboxLevel::RestrictedToken => Some(WindowsSandboxModeToml::Unelevated),
-                WindowsSandboxLevel::Disabled => None,
-            }
-        });
+        let selected_windows_sandbox_mode = configured_windows_sandbox_mode;
         apply_requirement_constrained_value(
             "windows.sandbox",
             selected_windows_sandbox_mode,
@@ -4245,6 +4236,28 @@ pub fn find_codex_home() -> std::io::Result<AbsolutePathBuf> {
 /// that the directory exists.
 pub fn log_dir(cfg: &Config) -> std::io::Result<PathBuf> {
     Ok(cfg.log_dir.clone())
+}
+
+/// Derives the effective Windows sandbox level from a fully-resolved [`Config`].
+///
+/// Replaces the removed `WindowsSandboxLevelExt::from_config` trait method.
+pub fn windows_sandbox_level_from_config(config: &Config) -> WindowsSandboxLevel {
+    match config.permissions.windows_sandbox_mode {
+        Some(WindowsSandboxModeToml::Elevated) => WindowsSandboxLevel::Elevated,
+        Some(WindowsSandboxModeToml::Unelevated) => WindowsSandboxLevel::RestrictedToken,
+        None => WindowsSandboxLevel::Disabled,
+    }
+}
+
+fn resolve_windows_sandbox_mode(cfg: &ConfigToml) -> Option<WindowsSandboxModeToml> {
+    cfg.windows.as_ref().and_then(|windows| windows.sandbox)
+}
+
+fn resolve_windows_sandbox_private_desktop(cfg: &ConfigToml) -> bool {
+    cfg.windows
+        .as_ref()
+        .and_then(|windows| windows.sandbox_private_desktop)
+        .unwrap_or(true)
 }
 
 #[cfg(test)]

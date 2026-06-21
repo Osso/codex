@@ -77,6 +77,7 @@ impl Stage {
 
 /// Unique features toggled via configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(test, derive(strum_macros::EnumIter))]
 pub enum Feature {
     // Stable.
     /// Enable the default shell tool.
@@ -118,9 +119,6 @@ pub enum Feature {
     WebSearchCached,
     /// Expose the extension-backed standalone web search tool.
     StandaloneWebSearch,
-    /// Use the legacy Landlock Linux sandbox fallback instead of the default
-    /// bubblewrap pipeline.
-    UseLegacyLandlock,
     /// Experimental shell snapshotting.
     ShellSnapshot,
     /// Allow turns to start while selected executors are still starting.
@@ -251,16 +249,8 @@ pub enum Feature {
     UseLinuxSandboxBwrap,
     /// Allow the model to request approval and propose exec rules.
     RequestRule,
-    /// Enable Windows sandbox (restricted token) on Windows.
-    WindowsSandbox,
-    /// Use the elevated Windows sandbox pipeline (setup + runner).
-    WindowsSandboxElevated,
-    /// Legacy remote models flag kept for backward compatibility.
-    RemoteModels,
     /// Removed legacy git commit attribution guidance flag.
     CodexGitCommit,
-    /// Persist rollout metadata to a local SQLite database.
-    Sqlite,
     /// Removed compatibility flag for the deleted apply_patch fallback feature.
     ApplyPatchFreeform,
     /// Removed compatibility flag for the deleted unavailable-tool placeholder backfill.
@@ -378,10 +368,6 @@ impl Features {
         self.enabled(Feature::Apps) && has_chatgpt_auth
     }
 
-    pub fn use_legacy_landlock(&self) -> bool {
-        self.enabled(Feature::UseLegacyLandlock)
-    }
-
     pub fn enable(&mut self, f: Feature) -> &mut Self {
         self.enabled.insert(f);
         self
@@ -460,12 +446,6 @@ impl Features {
                 }
                 "terminal_resize_reflow" => {
                     continue;
-                }
-                "use_legacy_landlock" => {
-                    self.record_legacy_usage_force(
-                        "features.use_legacy_landlock",
-                        Feature::UseLegacyLandlock,
-                    );
                 }
                 _ => {}
             }
@@ -809,12 +789,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
-        id: Feature::TerminalResizeReflow,
-        key: "terminal_resize_reflow",
-        stage: Stage::Removed,
-        default_enabled: true,
-    },
-    FeatureSpec {
         id: Feature::WebSearchRequest,
         key: "web_search_request",
         stage: Stage::Deprecated,
@@ -875,6 +849,12 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::Chronicle,
         key: "chronicle",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::ChildAgentsMd,
+        key: "child_agents_md",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },
@@ -1268,6 +1248,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::ResponsesWebsocketsV2,
         key: "responses_websockets_v2",
         stage: Stage::Removed,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::ResponsesWebsocketResponseProcessed,
+        key: "responses_websocket_response_processed",
+        stage: Stage::UnderDevelopment,
         default_enabled: false,
     },
     FeatureSpec {

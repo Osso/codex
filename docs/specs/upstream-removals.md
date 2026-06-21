@@ -38,6 +38,21 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 - [ ] `LegacyShellCompat` feature flag stays removed. (commit `b1c1c6e350`)
 - [ ] `Sqlite`, `WindowsSandbox`, and `WindowsSandboxElevated` feature flags stay removed, along with their corresponding legacy config/schema keys. (commit `251ea266ff`)
 
+> **Merge regression (2026-06-21, branch `merge-upstream-main`):** the upstream merge
+> reintroduced `WindowsSandbox`, `WindowsSandboxElevated`, `Sqlite`, `RemoteModels`, and
+> `UseLegacyLandlock` as `Feature` enum variants **without `FeatureSpec` registry entries**,
+> and dropped the specs for the kept fork features `ChildAgentsMd` and
+> `ResponsesWebsocketResponseProcessed`. A specless variant makes `Feature::info()` hit
+> `unreachable!()` the first time it is queried, so the `codex` binary compiled but
+> **panicked at startup** (`missing FeatureSpec for WindowsSandboxElevated`) — invisible to
+> `cargo check --all-targets`. The merge also re-removed `core/src/windows_sandbox*.rs` and
+> the tui windows-sandbox prompts, duplicated the `TerminalResizeReflow` spec
+> (fork: `Stage::Experimental`; upstream: `Stage::Removed`), and pulled stale upstream tests.
+> All re-removed; the kept `windows-sandbox` crate, app-server v2 protocol/processor, and
+> `core/tests/suite/windows_sandbox.rs` were preserved. Guarded by
+> `features::tests::every_feature_has_exactly_one_spec`, which turns this whole class of
+> regression into a CI failure instead of a runtime panic.
+
 ### Workspace plumbing changes
 
 - [ ] `default-members = ["cli"]` remains set in workspace `Cargo.toml` so `cargo build` only touches the shipped binary.
@@ -58,6 +73,7 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 2. If a deletion commit was lost in the merge, cherry-pick it back.
 3. If upstream introduced a NEW peripheral feature on top of a removed one (e.g. cloud-tasks v2), assess whether it falls under the same "fork doesn't ship" criterion and remove it too — then add a new deletion commit and update this section.
 4. For deps: re-run `cargo machete` after every rebase to catch newly introduced unused crate-level deps.
+5. `cargo check --all-targets` passing is NOT sufficient — feature-registry and other runtime invariants compile fine while panicking at startup. After every rebase, build and actually launch the binary (`cargo run --bin codex -- --version` at minimum), and run `cargo test -p codex-features` (the `every_feature_has_exactly_one_spec` guard catches reintroduced/duplicated `Feature` variants).
 
 ## Out of scope
 

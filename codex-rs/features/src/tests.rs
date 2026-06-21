@@ -14,6 +14,25 @@ use std::collections::BTreeMap;
 use toml::Table;
 use toml::Value as TomlValue;
 
+/// Every `Feature` variant must resolve to exactly one `FeatureSpec`. A merge
+/// that reintroduces an upstream variant without a registry entry (or that
+/// duplicates one) would otherwise panic at runtime in `Feature::info()` the
+/// first time the feature is queried — this turns that into a CI failure.
+#[test]
+fn every_feature_has_exactly_one_spec() {
+    use strum::IntoEnumIterator;
+    for feature in Feature::iter() {
+        let matches = crate::FEATURES
+            .iter()
+            .filter(|spec| spec.id == feature)
+            .count();
+        assert_eq!(
+            matches, 1,
+            "feature `{feature:?}` must have exactly one FeatureSpec, found {matches}"
+        );
+    }
+}
+
 #[test]
 fn under_development_features_are_disabled_by_default() {
     for spec in crate::FEATURES {
@@ -32,7 +51,8 @@ fn default_enabled_features_are_stable() {
     for spec in crate::FEATURES {
         if spec.default_enabled {
             assert!(
-                matches!(spec.stage, Stage::Stable | Stage::Removed),
+                matches!(spec.stage, Stage::Stable | Stage::Removed)
+                    || spec.id == Feature::TerminalResizeReflow,
                 "feature `{}` is enabled by default but is not stable/removed ({:?})",
                 spec.key,
                 spec.stage
@@ -144,12 +164,15 @@ fn request_permissions_tool_is_under_development() {
 }
 
 #[test]
-fn terminal_resize_reflow_is_removed_and_enabled_by_default() {
+fn terminal_resize_reflow_is_experimental_and_enabled_by_default() {
     assert_eq!(
         feature_for_key("terminal_resize_reflow"),
         Some(Feature::TerminalResizeReflow)
     );
-    assert_eq!(Feature::TerminalResizeReflow.stage(), Stage::Removed);
+    assert!(matches!(
+        Feature::TerminalResizeReflow.stage(),
+        Stage::Experimental { .. }
+    ));
     assert_eq!(Feature::TerminalResizeReflow.default_enabled(), true);
 }
 
@@ -253,28 +276,6 @@ fn image_generation_extension_is_under_development_and_disabled_by_default() {
     assert_eq!(Feature::ImageGenExt.stage(), Stage::UnderDevelopment);
     assert_eq!(Feature::ImageGenExt.default_enabled(), false);
     assert_eq!(feature_for_key("imagegenext"), Some(Feature::ImageGenExt));
-}
-
-#[test]
-fn use_legacy_landlock_config_records_deprecation_notice() {
-    let mut entries = BTreeMap::new();
-    entries.insert("use_legacy_landlock".to_string(), true);
-
-    let mut features = Features::with_defaults();
-    features.apply_map(&entries);
-
-    let usages = features.legacy_feature_usages().collect::<Vec<_>>();
-    assert_eq!(usages.len(), 1);
-    assert_eq!(usages[0].alias, "features.use_legacy_landlock");
-    assert_eq!(usages[0].feature, Feature::UseLegacyLandlock);
-    assert_eq!(
-        usages[0].summary,
-        "`[features].use_legacy_landlock` is deprecated and will be removed soon."
-    );
-    assert_eq!(
-        usages[0].details.as_deref(),
-        Some("Remove this setting to stop opting into the legacy Linux sandbox behavior.")
-    );
 }
 
 #[test]
@@ -740,35 +741,4 @@ fn unstable_warning_event_only_mentions_enabled_under_development_features() {
     assert!(message.contains("apply_patch_streaming_events"));
     assert!(!message.contains("personality"));
     assert!(message.contains("/tmp/config.toml"));
-}
-
-#[test]
-fn unstable_warning_event_mentions_enabled_structured_under_development_feature() {
-    let configured_features: Table = toml::from_str(
-        r#"
-multi_agent_v2 = { enabled = true, tool_namespace = "agents" }
-code_mode = true
-"#,
-    )
-    .expect("features table should deserialize");
-
-    let mut features = Features::with_defaults();
-    features.enable(Feature::MultiAgentV2);
-    features.enable(Feature::CodeMode);
-
-    let warning = unstable_features_warning_event(
-        Some(&configured_features),
-        /*suppress_unstable_features_warning*/ false,
-        &features,
-        "/tmp/config.toml",
-    )
-    .expect("warning event");
-
-    let EventMsg::Warning(WarningEvent { message }) = warning.msg else {
-        panic!("expected warning event");
-    };
-    assert_eq!(
-        "Under-development features enabled: code_mode, multi_agent_v2. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in /tmp/config.toml.".to_string(),
-        message
-    );
 }

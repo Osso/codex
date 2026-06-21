@@ -137,12 +137,7 @@ async fn resume_restores_dynamic_tools_from_rollout_with_sqlite_enabled() -> Res
             },
         )],
     });
-    let mut builder = test_codex().with_config(|config| {
-        config
-            .features
-            .enable(Feature::Sqlite)
-            .expect("test config should allow feature update");
-    });
+    let mut builder = test_codex();
     let base_test = builder.build(&server).await?;
     let started = base_test
         .thread_manager
@@ -172,12 +167,7 @@ async fn resume_restores_dynamic_tools_from_rollout_with_sqlite_enabled() -> Res
     })
     .await;
 
-    let mut resume_builder = test_codex().with_config(|config| {
-        config
-            .features
-            .enable(Feature::Sqlite)
-            .expect("test config should allow feature update");
-    });
+    let mut resume_builder = test_codex();
     let resumed = resume_builder
         .resume(&server, base_test.home.clone(), rollout_path)
         .await?;
@@ -234,12 +224,7 @@ async fn resume_restores_legacy_dynamic_tools_from_rollout_with_sqlite_enabled()
         "required": ["query"],
         "additionalProperties": false,
     });
-    let mut builder = test_codex().with_config(|config| {
-        config
-            .features
-            .enable(Feature::Sqlite)
-            .expect("test config should allow feature update");
-    });
+    let mut builder = test_codex();
     let base_test = builder.build(&server).await?;
     let started = base_test
         .thread_manager
@@ -292,12 +277,7 @@ async fn resume_restores_legacy_dynamic_tools_from_rollout_with_sqlite_enabled()
         .join("\n");
     fs::write(&rollout_path, format!("{rollout}\n"))?;
 
-    let mut resume_builder = test_codex().with_config(|config| {
-        config
-            .features
-            .enable(Feature::Sqlite)
-            .expect("test config should allow feature update");
-    });
+    let mut resume_builder = test_codex();
     let resumed = resume_builder
         .resume(&server, base_test.home.clone(), rollout_path)
         .await?;
@@ -559,10 +539,6 @@ async fn standalone_web_search_marks_thread_memory_mode_polluted_when_configured
         .with_auth(auth)
         .with_extensions(Arc::new(extension_builder.build()))
         .with_config(|config| {
-            config
-                .features
-                .enable(Feature::Sqlite)
-                .expect("test config should allow feature update");
             config
                 .features
                 .enable(Feature::StandaloneWebSearch)
