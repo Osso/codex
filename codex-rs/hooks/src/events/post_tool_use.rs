@@ -87,7 +87,7 @@ pub(crate) async fn run(
         };
     }
 
-    let input_json = match command_input_json(&request) {
+    let input_json = match command_input_json(&request).await {
         Ok(input_json) => input_json,
         Err(error) => {
             let hook_events = common::serialization_failure_hook_events_for_tool_use(
@@ -138,12 +138,17 @@ pub(crate) async fn run(
 
 /// Serializes command stdin for a selected `PostToolUse` hook.
 ///
-/// Handler selection may include internal matcher aliases, but hook stdin keeps
-/// the canonical `tool_name` for logs and for consumers that pair pre/post
-/// events across processes. Shell-like tools pass `{ "command": ... }` as
-/// `tool_input`; MCP tools pass their resolved JSON arguments.
-fn command_input_json(request: &PostToolUseRequest) -> Result<String, serde_json::Error> {
+/// Handler selection may include internal matcher aliases. Hook stdin generally
+/// keeps the canonical `tool_name` for logs and for consumers that pair pre/post
+/// events across processes; single-file `apply_patch` inputs are translated to
+/// Claude-compatible `Write` payloads for existing hook scripts. Shell-like
+/// tools pass `{ "command": ... }` as `tool_input`; MCP tools pass their
+/// resolved JSON arguments.
+async fn command_input_json(request: &PostToolUseRequest) -> Result<String, serde_json::Error> {
     let subagent = SubagentCommandInputFields::from(request.subagent.as_ref());
+    let (tool_name, tool_input) =
+        common::command_input_tool_fields(&request.tool_name, &request.tool_input, &request.cwd)
+            .await;
     serde_json::to_string(&PostToolUseCommandInput {
         session_id: request.session_id.to_string(),
         turn_id: request.turn_id.clone(),
@@ -154,8 +159,8 @@ fn command_input_json(request: &PostToolUseRequest) -> Result<String, serde_json
         hook_event_name: "PostToolUse".to_string(),
         model: request.model.clone(),
         permission_mode: request.permission_mode.clone(),
-        tool_name: request.tool_name.clone(),
-        tool_input: request.tool_input.clone(),
+        tool_name,
+        tool_input,
         tool_response: request.tool_response.clone(),
         tool_use_id: request.tool_use_id.clone(),
     })
@@ -328,12 +333,14 @@ mod tests {
     use crate::engine::command_runner::CommandRunResult;
     use crate::events::common;
 
-    #[test]
-    fn command_input_uses_request_tool_name() {
+    #[tokio::test]
+    async fn command_input_uses_request_tool_name() {
         let mut request = request_for_tool_use("call-apply-patch");
         request.tool_name = "apply_patch".to_string();
 
-        let input_json = command_input_json(&request).expect("serialize command input");
+        let input_json = command_input_json(&request)
+            .await
+            .expect("serialize command input");
         let input: serde_json::Value =
             serde_json::from_str(&input_json).expect("parse command input");
 

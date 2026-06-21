@@ -6,6 +6,7 @@ mod legacy_notify;
 mod output_spill;
 mod registry;
 mod schema;
+mod session_end;
 mod types;
 
 use codex_protocol::protocol::HookEventName;
@@ -69,6 +70,7 @@ pub use legacy_notify::legacy_notify_json;
 pub use legacy_notify::notify_hook;
 pub use registry::HookListOutcome;
 pub use registry::Hooks;
+pub use session_end::session_end_transcript_path_from_json;
 pub use registry::HooksConfig;
 pub use registry::command_from_argv;
 pub use registry::list_hooks;
