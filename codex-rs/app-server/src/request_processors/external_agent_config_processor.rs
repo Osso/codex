@@ -16,8 +16,6 @@ use crate::error_code::internal_error;
 use crate::outgoing_message::ConnectionRequestId;
 use crate::outgoing_message::OutgoingMessageSender;
 use codex_analytics::AnalyticsEventsClient;
-use codex_analytics::ExternalAgentConfigImportCompletedInput;
-use codex_analytics::ExternalAgentConfigImportFailureInput;
 use codex_app_server_protocol::CommandMigration;
 use codex_app_server_protocol::ExternalAgentConfigDetectParams;
 use codex_app_server_protocol::ExternalAgentConfigDetectResponse;
@@ -606,33 +604,11 @@ fn log_completed_import_failures(notification: &ExternalAgentConfigImportComplet
 }
 
 fn track_completed_import_notification(
-    analytics_events_client: &AnalyticsEventsClient,
-    analytics_source: &str,
-    notification: &ExternalAgentConfigImportCompletedNotification,
+    _analytics_events_client: &AnalyticsEventsClient,
+    _analytics_source: &str,
+    _notification: &ExternalAgentConfigImportCompletedNotification,
 ) {
-    for type_result in &notification.item_type_results {
-        let item_type = analytics_migration_item_type(type_result.item_type).to_string();
-        analytics_events_client.track_external_agent_config_import_completed(
-            ExternalAgentConfigImportCompletedInput {
-                import_id: notification.import_id.clone(),
-                source: analytics_source.to_string(),
-                item_type: item_type.clone(),
-                success_count: type_result.successes.len(),
-                failed_count: type_result.failures.len(),
-            },
-        );
-        for failure in &type_result.failures {
-            analytics_events_client.track_external_agent_config_import_failure(
-                ExternalAgentConfigImportFailureInput {
-                    import_id: notification.import_id.clone(),
-                    source: analytics_source.to_string(),
-                    item_type: item_type.clone(),
-                    failure_stage: failure.failure_stage.clone(),
-                    error_type: import_failure_error_type(failure),
-                },
-            );
-        }
-    }
+    // Analytics egress removed in the fork; retained as a no-op so call sites compile.
 }
 
 fn import_failure_error_type(failure: &ProtocolImportFailure) -> String {

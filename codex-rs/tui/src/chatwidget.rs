@@ -1027,7 +1027,7 @@ impl ChatWidget {
             self.thread_id
                 .map(|thread_id| format!("auto-review-rollout-{thread_id}.jsonl")),
             include_windows_sandbox_log,
-            snapshot.feedback_diagnostics(),
+            &snapshot.feedback_diagnostics(),
         );
         self.bottom_pane.show_selection_view(params);
         self.request_redraw();

@@ -1275,16 +1275,6 @@ impl PluginsManager {
             error = %error_message,
             "plugin install failed"
         );
-        let analytics_events_client = match self.analytics_events_client.read() {
-            Ok(client) => client.clone(),
-            Err(err) => err.into_inner().clone(),
-        };
-        if let Some(analytics_events_client) = analytics_events_client {
-            analytics_events_client.track_plugin_install_failed(
-                PluginTelemetryMetadata::from_plugin_id(plugin_id),
-                error_type.to_string(),
-            );
-        }
     }
 
     async fn install_resolved_plugin(

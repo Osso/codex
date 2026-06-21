@@ -1707,16 +1707,7 @@ impl PluginRequestProcessor {
             error = %error_message,
             "remote plugin install failed"
         );
-        // The remote id is reported separately; this local name only satisfies
-        // PluginId validation before remote details are available.
-        let Ok(plugin_id) = PluginId::new("unknown".to_string(), marketplace_name.to_string())
-        else {
-            return;
-        };
-        let mut plugin = PluginTelemetryMetadata::from_plugin_id(&plugin_id);
-        plugin.remote_plugin_id = Some(remote_plugin_id.to_string());
-        self.analytics_events_client
-            .track_plugin_install_failed(plugin, error_type.to_string());
+        // Analytics egress removed in the fork.
     }
 
     async fn plugin_apps_needing_auth_for_install(

@@ -208,7 +208,7 @@ fn track_guardian_review(
     session
         .services
         .analytics_events_client
-        .track_guardian_review(tracking, result, completed_at_ms);
+        .track_guardian_review(tracking, result);
 }
 
 async fn record_guardian_non_denial(session: &Arc<Session>, turn_id: &str) {
@@ -864,7 +864,6 @@ pub(super) async fn run_guardian_review_session_with_retry(
             deadline,
         )
         .await;
-        analytics_result.attempt_count = attempt_count;
         if attempt_count >= max_attempts || !should_retry_guardian_review(&outcome) {
             return (outcome, analytics_result);
         }
