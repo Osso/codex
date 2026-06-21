@@ -1576,3 +1576,40 @@ fn hook_event_label(event_name: codex_app_server_protocol::HookEventName) -> &'s
         codex_app_server_protocol::HookEventName::Stop => "Stop",
     }
 }
+
+pub(super) async fn assert_shift_left_edits_most_recent_queued_message_for_terminal(
+    terminal_info: TerminalInfo,
+) {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.queued_message_edit_hint_binding =
+        Some(queued_message_edit_binding_for_terminal(terminal_info));
+    chat.bottom_pane
+        .set_queued_message_edit_binding(chat.queued_message_edit_hint_binding);
+
+    // Simulate a running task so messages would normally be queued.
+    chat.bottom_pane.set_task_running(/*running*/ true);
+
+    // Seed two queued messages.
+    chat.input_queue
+        .queued_user_messages
+        .push_back(UserMessage::from("first queued".to_string()).into());
+    chat.input_queue
+        .queued_user_messages
+        .push_back(UserMessage::from("second queued".to_string()).into());
+    chat.refresh_pending_input_preview();
+
+    // Press Shift+Left to edit the most recent (last) queued message.
+    chat.handle_key_event(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+
+    // Composer should now contain the last queued message.
+    assert_eq!(
+        chat.bottom_pane.composer_text(),
+        "second queued".to_string()
+    );
+    // And the queue should now contain only the remaining (older) item.
+    assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
+    assert_eq!(
+        chat.input_queue.queued_user_messages.front().unwrap().text,
+        "first queued"
+    );
+}
