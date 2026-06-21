@@ -61,7 +61,7 @@ pub fn builtin_approval_presets() -> Vec<ApprovalPreset> {
             id: "full-access",
             label: "Full Access",
             description: "Codex can edit files outside this workspace and access the internet without asking for approval. Exercise caution when using.",
-            approval: AskForApproval::Never,
+            approval: AskForApproval::AutoApprove,
             active_permission_profile: ActivePermissionProfile::new(
                 BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS,
             ),
