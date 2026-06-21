@@ -6,9 +6,9 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 
 ### Build infrastructure removed
 
-- [ ] Bazel build system stays removed: `MODULE.bazel`, `MODULE.bazel.lock`, `.bazelrc`, `.bazelversion`, root `BUILD.bazel`, `defs.bzl`, `rbe.bzl`, `workspace_root_test_launcher.{bat,sh}.tpl`, all 99 nested `BUILD.bazel` files, all 27 patches in `patches/`, `bazel.yml` / `rusty-v8-release.yml` / `v8-canary.yml` / `Dockerfile.bazel` workflows, `setup-bazel-ci` / `setup-rusty-v8-musl` / `prepare-bazel-ci` actions, `third_party/v8/`. (commit `16386babdc`)
-- [ ] SDK packages stay removed: `sdk/python`, `sdk/python-runtime`, `sdk/typescript`, `sdk.yml` workflow, codex-sdk package path in `codex-cli/scripts/build_npm_package.py`. (commit `16386babdc`)
-- [ ] `argument-comment-lint` Dylint tool and its 4 workflows stay removed. (commit `c89a4c527b`)
+- [ ] Bazel build system stays removed: `MODULE.bazel`, `MODULE.bazel.lock`, `.bazelrc`, `.bazelversion`, root `BUILD.bazel`, `defs.bzl`, `rbe.bzl`, `workspace_root_test_launcher.{bat,sh}.tpl`, all 99 nested `BUILD.bazel` files, all 27 patches in `patches/`, `bazel.yml` / `rusty-v8-release.yml` / `v8-canary.yml` / `Dockerfile.bazel` workflows, `setup-bazel-ci` / `setup-rusty-v8-musl` / `prepare-bazel-ci` actions, `third_party/v8/`. (commit `16386babdc`; the merge reintroduced `bazel/`, `third_party/v8/`, `patches/`, and nested `BUILD.bazel` files — `bazel/`+`third_party/v8/`+`patches/` re-removed post-merge `994fde2f8a`; nested `BUILD.bazel` + `sdk/python*` still pending)
+- [ ] SDK packages stay removed: `sdk/python`, `sdk/python-runtime`, `sdk/typescript`, `sdk.yml` workflow, codex-sdk package path in `codex-cli/scripts/build_npm_package.py`. (commit `16386babdc`; **merge reintroduced `sdk/python` + `sdk/python-runtime` — still pending re-removal**)
+- [x] `argument-comment-lint` Dylint tool and its 4 workflows stay removed. (commit `c89a4c527b`; re-removed post-merge `994fde2f8a`)
 - [ ] `shell-tool-mcp/` stub stays removed. (commit `16386babdc`)
 
 ### Workspace crates removed
@@ -22,11 +22,13 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 - [ ] TUI ChatGPT connector listing UI stays removed. (commit `3f2215deff`)
 - [ ] `mcp-server` (Codex-as-MCP-server, inverse of codex-mcp) crate stays removed. (commit `c17284cbdc`)
 - [ ] Feedback upload integration, TUI feedback view, and feedback/upload v2 RPC stay removed. A no-op `codex-feedback` compatibility crate remains in the workspace. (commits `4d5cce1b35`, `59084856f0`)
+  - **Decision (user, 2026-06-21):** when a rebase reintroduces the full crate, the fix is to **remove the feedback call sites** (the points in core/tui/app-server that invoke feedback upload/diagnostics) and reduce the crate to inert no-ops. **Do NOT try to preserve upstream's feedback data model** — type fidelity does not matter. Strip callers + crate internals; stub only the minimal surface needed to compile. The goal is zero feedback egress, not API parity with upstream.
 - [ ] `otel` crate stays removed; stub types remain in `core/src/telemetry.rs`. (commit `5d0c63fd45`)
 - [ ] `cloud-requirements` crate stays removed. (commit `f17766b20e`)
 - [ ] `aws-auth` crate and Amazon Bedrock provider stay removed. (commit `e866b86470`)
 - [ ] `analytics` crate stays gutted in-place to no-ops. (commit `f2e7ab2a46`)
-- [ ] `rollout-trace` stays inlined into `codex-core`; standalone crate removed. (commits `af03000a8a`, `95e180c2ac`)
+  - **Decision (user, 2026-06-21):** when a rebase reintroduces the full pipeline (client/events/reducer), the fix is to **remove the analytics call sites** (where core/tui/app-server emit analytics events) and reduce the crate to inert no-ops. **Do NOT reproduce upstream's analytics data model** (`TurnProfile`, the `CodexErrKind` taxonomy, `GuardianReviewSessionAnalyticsParams`, etc.) — type fidelity does not matter. Strip callers + crate internals; stub only the minimal surface needed to compile. The goal is zero telemetry egress, not API parity with upstream.
+- [x] `rollout-trace` stays inlined into `codex-core` as a no-op; standalone crate removed from the workspace. (commits `af03000a8a`, `95e180c2ac`; re-applied post-merge `ee0c349dee`)
 - [ ] `exec-server` remote/WebSocket backend stays removed. (commit `e212445f28`)
 
 ### Feature flags removed
