@@ -480,3 +480,29 @@ impl ThreadTraceContext {
 pub fn replay_bundle(_bundle_dir: &Path) -> anyhow::Result<RolloutTrace> {
     anyhow::bail!("rollout trace implementation has been removed")
 }
+
+// ---------------------------------------------------------------------------
+// Extra no-op shims for newer (post-fork) call sites
+// ---------------------------------------------------------------------------
+
+impl InferenceTraceAttempt {
+    /// No-op: the live tracer would inject correlation headers here.
+    pub fn add_request_headers<T>(&self, _headers: &mut T) {}
+}
+
+/// No-op handle returned by `ThreadTraceContext::start_mcp_call_trace`.
+#[derive(Clone, Debug)]
+pub struct McpCallTrace;
+
+impl McpCallTrace {
+    /// No-op: passes the request metadata through unchanged.
+    pub fn add_request_meta<T>(&self, request_meta: T) -> T {
+        request_meta
+    }
+}
+
+impl ThreadTraceContext {
+    pub fn start_mcp_call_trace<C>(&self, _call_id: C) -> McpCallTrace {
+        McpCallTrace
+    }
+}
