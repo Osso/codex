@@ -94,3 +94,6 @@ codex-rs/exec/.codex
 # Python bytecode files
 __pycache__/
 *.pyc
+
+# project-local agent notes/memory (never tracked)
+**/docs/local/
