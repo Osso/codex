@@ -739,8 +739,6 @@ pub(crate) struct ChatWidget {
     active_agent_label: Option<String>,
     // Fork-only: currently-running collab agents by thread id.
     running_collab_agents: HashMap<ThreadId, AgentMetadata>,
-    // Fork-only: steer id of pending steer being edited.
-    editing_pending_steer_id: Option<String>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -2188,56 +2186,6 @@ impl ChatWidget {
                 true => None,
                 false => Some(labels.join(" · ")),
             });
-    }
-
-    fn has_poppable_queued_messages(&self) -> bool {
-        !self.input_queue.queued_user_messages.is_empty()
-            || !self.input_queue.rejected_steers_queue.is_empty()
-            || !self.input_queue.pending_steers.is_empty()
-    }
-
-    fn pop_latest_queued_message_for_edit(&mut self) -> Option<(UserMessage, Option<String>)> {
-        self.input_queue
-            .queued_user_messages
-            .pop_back()
-            .map(|queued_message| {
-                let history_record = self
-                    .input_queue
-                    .queued_user_message_history_records
-                    .pop_back()
-                    .unwrap_or(UserMessageHistoryRecord::UserMessageText);
-                (
-                    user_message_for_restore(queued_message.into_user_message(), &history_record),
-                    None,
-                )
-            })
-            .or_else(|| {
-                self.input_queue
-                    .rejected_steers_queue
-                    .pop_back()
-                    .map(|user_message| {
-                        let history_record = self
-                            .input_queue
-                            .rejected_steer_history_records
-                            .pop_back()
-                            .unwrap_or(UserMessageHistoryRecord::UserMessageText);
-                        (
-                            user_message_for_restore(user_message, &history_record),
-                            None,
-                        )
-                    })
-            })
-            .or_else(|| {
-                self.input_queue.pending_steers.back().map(|pending| {
-                    (
-                        user_message_for_restore(
-                            pending.user_message.clone(),
-                            &pending.history_record,
-                        ),
-                        None,
-                    )
-                })
-            })
     }
 
     fn workspace_owner_usage_nudge_enabled(&self) -> bool {

@@ -61,20 +61,32 @@ fn send_world_writable_scan_failed(tx: &AppEventSender) {
 }
 
 pub(super) fn close_agent_shortcut_matches(key_event: KeyEvent) -> bool {
-    crate::key_hint::ctrl(KeyCode::Char('d')).is_press(key_event)
-}
-
-pub(super) fn side_return_shortcut_matches(key_event: KeyEvent) -> bool {
     matches!(
         key_event,
         KeyEvent {
             code: KeyCode::Char(c),
             modifiers,
+            kind: KeyEventKind::Press | KeyEventKind::Repeat,
+            ..
+        } if modifiers.contains(KeyModifiers::CONTROL) && c.eq_ignore_ascii_case(&'d')
+    )
+}
+
+pub(super) fn side_return_shortcut_matches(key_event: KeyEvent) -> bool {
+    match key_event {
+        KeyEvent {
+            code: KeyCode::Esc,
+            kind: KeyEventKind::Press | KeyEventKind::Repeat,
+            ..
+        } => true,
+        KeyEvent {
+            code: KeyCode::Char(c),
+            modifiers,
             kind: KeyEventKind::Press,
             ..
-        } if modifiers.contains(KeyModifiers::CONTROL)
-            && (c.eq_ignore_ascii_case(&'c') || c.eq_ignore_ascii_case(&'d'))
-    )
+        } if modifiers.contains(KeyModifiers::CONTROL) && c.eq_ignore_ascii_case(&'c') => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -82,7 +94,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn side_return_shortcuts_match_ctrl_c_and_ctrl_d() {
+    fn side_return_shortcuts_match_esc_and_ctrl_c() {
+        assert!(side_return_shortcut_matches(KeyEvent::new(
+            KeyCode::Esc,
+            KeyModifiers::NONE,
+        )));
+        assert!(side_return_shortcut_matches(KeyEvent::new_with_kind(
+            KeyCode::Esc,
+            KeyModifiers::NONE,
+            KeyEventKind::Repeat,
+        )));
         assert!(side_return_shortcut_matches(KeyEvent::new(
             KeyCode::Char('c'),
             KeyModifiers::CONTROL,
@@ -98,11 +119,6 @@ mod tests {
         assert!(!side_return_shortcut_matches(KeyEvent::new(
             KeyCode::Char('D'),
             KeyModifiers::CONTROL,
-        )));
-        assert!(!side_return_shortcut_matches(KeyEvent::new_with_kind(
-            KeyCode::Esc,
-            KeyModifiers::NONE,
-            KeyEventKind::Press,
         )));
         assert!(!side_return_shortcut_matches(KeyEvent::new_with_kind(
             KeyCode::Esc,

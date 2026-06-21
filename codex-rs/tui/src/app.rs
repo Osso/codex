@@ -845,6 +845,7 @@ impl App {
         }
         let model_catalog = Arc::new(ModelCatalog::new(available_models.clone()));
         let auth_mode = bootstrap.auth_mode;
+        let feedback_audience = bootstrap.feedback_audience;
         let has_chatgpt_account = bootstrap.has_chatgpt_account;
         let has_codex_backend_auth = matches!(auth_mode, Some(TelemetryAuthMode::Chatgpt));
         let requires_openai_auth = bootstrap.requires_openai_auth;
@@ -1052,10 +1053,7 @@ See the Codex keymap documentation for supported actions and examples."
             skill_load_warnings: SkillLoadWarningState::default(),
             backtrack: BacktrackState::default(),
             backtrack_render_pending: false,
-            // TODO: plumb FeedbackAudience from AppServerBootstrap once that field is
-            // restored in app_server_session.rs; defaulting to External preserves
-            // safe (non-employee) feedback routing.
-            feedback_audience: FeedbackAudience::External,
+            feedback_audience,
             environment_manager,
             app_server_target,
             pending_update_action: None,
