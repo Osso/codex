@@ -40,6 +40,8 @@ pub struct PreToolUseOutcome {
     pub should_block: bool,
     pub block_reason: Option<String>,
     pub additional_contexts: Vec<String>,
+    pub approval_granted: bool,
+    pub approval_required: bool,
     pub updated_input: Option<Value>,
 }
 
@@ -48,6 +50,8 @@ struct PreToolUseHandlerData {
     should_block: bool,
     block_reason: Option<String>,
     additional_contexts_for_model: Vec<String>,
+    approval_granted: bool,
+    approval_required: bool,
     updated_input: Option<Value>,
 }
 
@@ -85,6 +89,8 @@ pub(crate) async fn run(
             should_block: false,
             block_reason: None,
             additional_contexts: Vec::new(),
+            approval_granted: false,
+            approval_required: false,
             updated_input: None,
         };
     }
@@ -121,6 +127,10 @@ pub(crate) async fn run(
             .iter()
             .map(|result| result.data.additional_contexts_for_model.as_slice()),
     );
+    let approval_granted =
+        !should_block && results.iter().any(|result| result.data.approval_granted);
+    let approval_required =
+        !should_block && results.iter().any(|result| result.data.approval_required);
     let updated_input = if should_block {
         None
     } else {
@@ -137,6 +147,8 @@ pub(crate) async fn run(
         should_block,
         block_reason,
         additional_contexts,
+        approval_granted,
+        approval_required,
         updated_input,
     }
 }
@@ -186,6 +198,7 @@ async fn command_input_json(request: &PreToolUseRequest) -> Result<String, serde
         tool_name,
         tool_input,
         tool_use_id: request.tool_use_id.clone(),
+        supports_updated_input: true,
     })
 }
 
@@ -199,6 +212,8 @@ fn parse_completed(
     let mut should_block = false;
     let mut block_reason = None;
     let mut additional_contexts_for_model = Vec::new();
+    let mut approval_granted = false;
+    let mut approval_required = false;
     let mut updated_input = None;
 
     match run_result.error.as_deref() {
@@ -244,6 +259,8 @@ fn parse_completed(
                             });
                         }
                         if !should_block {
+                            approval_granted = parsed.approval_granted;
+                            approval_required = parsed.approval_required;
                             updated_input = parsed.updated_input;
                         }
                     }
@@ -300,6 +317,8 @@ fn parse_completed(
             should_block,
             block_reason,
             additional_contexts_for_model,
+            approval_granted,
+            approval_required,
             updated_input,
         },
         completion_order: 0,
@@ -312,12 +331,16 @@ fn serialization_failure_outcome(hook_events: Vec<HookCompletedEvent>) -> PreToo
         should_block: false,
         block_reason: None,
         additional_contexts: Vec::new(),
+        approval_granted: false,
+        approval_required: false,
         updated_input: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use codex_protocol::ThreadId;
     use codex_protocol::protocol::HookEventName;
     use codex_protocol::protocol::HookOutputEntry;
@@ -351,10 +374,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn command_input_advertises_updated_input_support() {
+        let request = request_for_tool_use("call-exec");
+
+        let input_json = command_input_json(&request)
+            .await
+            .expect("serialize command input");
+        let input: serde_json::Value =
+            serde_json::from_str(&input_json).expect("parse command input");
+
+        assert_eq!(input["supports_updated_input"], true);
+    }
+
+    #[tokio::test]
     async fn command_input_translates_single_file_apply_patch_for_claude_write_hooks() {
         let dir = tempfile::tempdir().expect("create temp dir");
         let file_path = dir.path().join("main.rs");
-        std::fs::write(&file_path, "fn keep() {\n    println!(\"before\");\n}\n")
+        fs::write(&file_path, "fn keep() {\n    println!(\"before\");\n}\n")
             .expect("write original file");
 
         let mut request = request_for_tool_use("call-apply-patch");
@@ -399,6 +435,8 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: false,
+                approval_required: false,
                 updated_input: None,
             }
         );
@@ -430,6 +468,8 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: true,
+                approval_required: false,
                 updated_input: Some(serde_json::json!({ "command": "echo rewritten" })),
             }
         );
@@ -467,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn permission_decision_allow_without_updated_input_fails_open() {
+    fn permission_decision_allow_without_updated_input_grants_approval() {
         let parsed = parse_completed(
             &handler(),
             run_result(
@@ -484,17 +524,13 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: true,
+                approval_required: false,
                 updated_input: None,
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
-        assert_eq!(
-            parsed.completed.run.entries,
-            vec![HookOutputEntry {
-                kind: HookOutputEntryKind::Error,
-                text: "PreToolUse hook returned unsupported permissionDecision:allow".to_string(),
-            }]
-        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+        assert_eq!(parsed.completed.run.entries, vec![]);
     }
 
     #[test]
@@ -515,6 +551,8 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: false,
+                approval_required: false,
                 updated_input: None,
             }
         );
@@ -546,6 +584,8 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: vec!["remember this".to_string()],
+                approval_granted: false,
+                approval_required: false,
                 updated_input: None,
             }
         );
@@ -566,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_permission_decision_fails_open() {
+    fn permission_decision_ask_continues_with_approval_required() {
         let parsed = parse_completed(
             &handler(),
             run_result(
@@ -583,21 +623,44 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: false,
+                approval_required: true,
                 updated_input: None,
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
-        assert_eq!(
-            parsed.completed.run.entries,
-            vec![HookOutputEntry {
-                kind: HookOutputEntryKind::Error,
-                text: "PreToolUse hook returned unsupported permissionDecision:ask".to_string(),
-            }]
-        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+        assert_eq!(parsed.completed.run.entries, vec![]);
     }
 
     #[test]
-    fn deprecated_approve_decision_fails_open() {
+    fn permission_decision_ask_can_update_input_with_approval_required() {
+        let parsed = parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","updatedInput":{"command":"echo rewritten"}}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+
+        assert_eq!(
+            parsed.data,
+            PreToolUseHandlerData {
+                should_block: false,
+                block_reason: None,
+                additional_contexts_for_model: Vec::new(),
+                approval_granted: false,
+                approval_required: true,
+                updated_input: Some(serde_json::json!({ "command": "echo rewritten" })),
+            }
+        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+        assert_eq!(parsed.completed.run.entries, vec![]);
+    }
+
+    #[test]
+    fn deprecated_approve_decision_grants_approval() {
         let parsed = parse_completed(
             &handler(),
             run_result(Some(0), r#"{"decision":"approve"}"#, ""),
@@ -610,17 +673,13 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: true,
+                approval_required: false,
                 updated_input: None,
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
-        assert_eq!(
-            parsed.completed.run.entries,
-            vec![HookOutputEntry {
-                kind: HookOutputEntryKind::Error,
-                text: "PreToolUse hook returned unsupported decision:approve".to_string(),
-            }]
-        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+        assert_eq!(parsed.completed.run.entries, vec![]);
     }
 
     #[test]
@@ -641,6 +700,8 @@ mod tests {
                 should_block: true,
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: vec!["nope".to_string()],
+                approval_granted: false,
+                approval_required: false,
                 updated_input: None,
             }
         );
@@ -674,6 +735,8 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: false,
+                approval_required: false,
                 updated_input: None,
             }
         );
@@ -695,6 +758,8 @@ mod tests {
                 should_block: false,
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: false,
+                approval_required: false,
                 updated_input: None,
             }
         );
@@ -722,6 +787,8 @@ mod tests {
                 should_block: true,
                 block_reason: Some("blocked by policy".to_string()),
                 additional_contexts_for_model: Vec::new(),
+                approval_granted: false,
+                approval_required: false,
                 updated_input: None,
             }
         );

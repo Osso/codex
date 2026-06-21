@@ -131,6 +131,12 @@ pub(crate) struct PreToolUseCommandOutputWire {
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
+    pub permission_decision: Option<PreToolUsePermissionDecisionWire>,
+    #[serde(default)]
+    pub permission_decision_reason: Option<String>,
+    #[serde(default)]
+    pub updated_input: Option<Value>,
+    #[serde(default)]
     pub hook_specific_output: Option<PreToolUseHookSpecificOutputWire>,
 }
 
@@ -288,6 +294,8 @@ pub(crate) struct PreToolUseCommandInput {
     pub tool_name: String,
     pub tool_input: Value,
     pub tool_use_id: String,
+    /// Codex extension: this runtime accepts `hookSpecificOutput.updatedInput`.
+    pub supports_updated_input: bool,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -1125,6 +1133,7 @@ mod tests {
             tool_name: "Bash".to_string(),
             tool_input: json!({ "command": "echo hello" }),
             tool_use_id: "tool-1".to_string(),
+            supports_updated_input: true,
         };
 
         assert_eq!(
@@ -1142,6 +1151,7 @@ mod tests {
                 "tool_name": "Bash",
                 "tool_input": { "command": "echo hello" },
                 "tool_use_id": "tool-1",
+                "supports_updated_input": true,
             })
         );
 
@@ -1158,6 +1168,7 @@ mod tests {
             tool_name: "Bash".to_string(),
             tool_input: json!({ "command": "echo hello" }),
             tool_use_id: "tool-1".to_string(),
+            supports_updated_input: true,
         };
         let root_input = serde_json::to_value(root_input).expect("serialize root hook input");
         assert_eq!(root_input.get("agent_id"), None);

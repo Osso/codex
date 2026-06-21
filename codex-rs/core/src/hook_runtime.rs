@@ -190,6 +190,11 @@ pub(crate) async fn run_pre_tool_use_hooks(
         should_block,
         block_reason,
         additional_contexts,
+        // TODO(pre-tool-use-rewrites): thread these into ToolInvocation
+        // (pre_tool_use_approved / pre_tool_use_approval_required) +
+        // tools::sandboxing::apply_pre_tool_use_approval. Deferred — see PLAN.md.
+        approval_granted: _,
+        approval_required: _,
         updated_input,
     } = hooks.run_pre_tool_use(request).await;
     emit_hook_completed_events(sess, turn_context, hook_events).await;

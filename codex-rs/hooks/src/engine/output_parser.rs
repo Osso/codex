@@ -17,6 +17,8 @@ pub(crate) struct PreToolUseOutput {
     pub universal: UniversalOutput,
     pub block_reason: Option<String>,
     pub additional_context: Option<String>,
+    pub approval_granted: bool,
+    pub approval_required: bool,
     pub updated_input: Option<serde_json::Value>,
     pub invalid_reason: Option<String>,
 }
@@ -123,8 +125,23 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
         universal: universal_wire,
         decision,
         reason,
-        hook_specific_output,
+        permission_decision,
+        permission_decision_reason,
+        updated_input: top_level_updated_input,
+        mut hook_specific_output,
     } = parse_json(stdout)?;
+    if permission_decision.is_some()
+        || permission_decision_reason.is_some()
+        || top_level_updated_input.is_some()
+    {
+        hook_specific_output = Some(crate::schema::PreToolUseHookSpecificOutputWire {
+            hook_event_name: crate::schema::HookEventNameWire::PreToolUse,
+            permission_decision,
+            permission_decision_reason,
+            updated_input: top_level_updated_input,
+            additional_context: hook_specific_output.and_then(|output| output.additional_context),
+        });
+    }
     let universal = UniversalOutput::from(universal_wire);
     let hook_specific_output = hook_specific_output.as_ref();
     let additional_context =
@@ -163,7 +180,9 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
         hook_specific_output.and_then(|output| {
             matches!(
                 output.permission_decision,
-                Some(PreToolUsePermissionDecisionWire::Allow)
+                Some(
+                    PreToolUsePermissionDecisionWire::Allow | PreToolUsePermissionDecisionWire::Ask
+                )
             )
             .then(|| output.updated_input.clone())
             .flatten()
@@ -171,11 +190,28 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
     } else {
         None
     };
+    let approval_granted = invalid_reason.is_none()
+        && (matches!(decision, Some(PreToolUseDecisionWire::Approve))
+            || hook_specific_output.is_some_and(|output| {
+                matches!(
+                    output.permission_decision,
+                    Some(PreToolUsePermissionDecisionWire::Allow)
+                )
+            }));
+    let approval_required = invalid_reason.is_none()
+        && hook_specific_output.is_some_and(|output| {
+            matches!(
+                output.permission_decision,
+                Some(PreToolUsePermissionDecisionWire::Ask)
+            )
+        });
 
     Some(PreToolUseOutput {
         universal,
         block_reason,
         additional_context,
+        approval_granted,
+        approval_required,
         updated_input,
         invalid_reason,
     })
@@ -437,20 +473,17 @@ fn unsupported_pre_tool_use_hook_specific_output(
     if output.updated_input.is_some()
         && !matches!(
             output.permission_decision,
-            Some(PreToolUsePermissionDecisionWire::Allow)
+            Some(PreToolUsePermissionDecisionWire::Allow | PreToolUsePermissionDecisionWire::Ask)
         )
     {
-        Some("PreToolUse hook returned updatedInput without permissionDecision:allow".to_string())
+        Some(
+            "PreToolUse hook returned updatedInput without permissionDecision:allow or ask"
+                .to_string(),
+        )
     } else {
         match output.permission_decision {
-            Some(PreToolUsePermissionDecisionWire::Allow) => {
-                output.updated_input.is_none().then(|| {
-                    "PreToolUse hook returned unsupported permissionDecision:allow".to_string()
-                })
-            }
-            Some(PreToolUsePermissionDecisionWire::Ask) => {
-                Some("PreToolUse hook returned unsupported permissionDecision:ask".to_string())
-            }
+            Some(PreToolUsePermissionDecisionWire::Allow) => None,
+            Some(PreToolUsePermissionDecisionWire::Ask) => None,
             Some(PreToolUsePermissionDecisionWire::Deny) => {
                 if output
                     .permission_decision_reason
@@ -479,9 +512,7 @@ fn unsupported_pre_tool_use_legacy_decision(
     reason: Option<&str>,
 ) -> Option<String> {
     match decision {
-        Some(PreToolUseDecisionWire::Approve) => {
-            Some("PreToolUse hook returned unsupported decision:approve".to_string())
-        }
+        Some(PreToolUseDecisionWire::Approve) => None,
         Some(PreToolUseDecisionWire::Block) => {
             if reason.and_then(trimmed_reason).is_none() {
                 Some(invalid_block_message("PreToolUse"))
