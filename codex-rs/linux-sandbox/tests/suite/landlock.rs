@@ -74,6 +74,7 @@ async fn run_cmd_output(
         cmd,
         writable_roots,
         timeout_ms,
+        /*use_legacy_landlock*/ false,
         /*network_access*/ false,
     )
     .await
@@ -84,6 +85,7 @@ async fn run_cmd_result_with_writable_roots(
     cmd: &[&str],
     writable_roots: &[PathBuf],
     timeout_ms: u64,
+    use_legacy_landlock: bool,
     network_access: bool,
 ) -> Result<codex_protocol::exec_output::ExecToolCallOutput> {
     let writable_roots = writable_roots
@@ -115,7 +117,14 @@ async fn run_cmd_result_with_permission_profile(
     use_legacy_landlock: bool,
 ) -> Result<codex_protocol::exec_output::ExecToolCallOutput> {
     let cwd = AbsolutePathBuf::current_dir().expect("cwd should exist");
-    run_cmd_result_with_permission_profile_for_cwd(cmd, cwd, permission_profile, timeout_ms).await
+    run_cmd_result_with_permission_profile_for_cwd(
+        cmd,
+        cwd,
+        permission_profile,
+        timeout_ms,
+        use_legacy_landlock,
+    )
+    .await
 }
 
 async fn run_cmd_result_with_cwd_and_writable_roots(
@@ -156,6 +165,7 @@ async fn run_cmd_result_with_permission_profile_for_cwd(
     cwd: AbsolutePathBuf,
     permission_profile: PermissionProfile,
     timeout_ms: u64,
+    use_legacy_landlock: bool,
 ) -> Result<codex_protocol::exec_output::ExecToolCallOutput> {
     let sandbox_cwd = cwd.clone();
     let params = ExecParams {
@@ -180,6 +190,7 @@ async fn run_cmd_result_with_permission_profile_for_cwd(
         &sandbox_cwd,
         std::slice::from_ref(&sandbox_cwd),
         &codex_linux_sandbox_exe,
+        use_legacy_landlock,
         /*stdout_stream*/ None,
     )
     .await
@@ -201,6 +212,7 @@ async fn should_skip_bwrap_tests() -> bool {
         &["bash", "-lc", "true"],
         &[],
         NETWORK_TIMEOUT_MS,
+        /*use_legacy_landlock*/ false,
         /*network_access*/ true,
     )
     .await
@@ -261,6 +273,7 @@ async fn test_dev_null_write() {
         // We have seen timeouts when running this test in CI on GitHub,
         // so we are using a generous timeout until we can diagnose further.
         LONG_TIMEOUT_MS,
+        /*use_legacy_landlock*/ false,
         /*network_access*/ true,
     )
     .await
@@ -284,7 +297,7 @@ async fn bwrap_populates_minimal_dev_nodes() {
         ],
         &[],
         LONG_TIMEOUT_MS,
-
+        /*use_legacy_landlock*/ false,
         /*network_access*/ true,
     )
     .await
@@ -322,6 +335,7 @@ async fn bwrap_preserves_writable_dev_shm_bind_mount() {
         ],
         &[PathBuf::from("/dev/shm")],
         LONG_TIMEOUT_MS,
+        /*use_legacy_landlock*/ false,
         /*network_access*/ true,
     )
     .await
@@ -368,6 +382,7 @@ async fn sandbox_ignores_missing_writable_roots_under_bwrap() {
         &["bash", "-lc", "printf sandbox-ok"],
         &[existing_root, missing_root],
         LONG_TIMEOUT_MS,
+        /*use_legacy_landlock*/ false,
         /*network_access*/ true,
     )
     .await
@@ -434,6 +449,7 @@ async fn assert_network_blocked(cmd: &[&str]) {
         &sandbox_cwd,
         std::slice::from_ref(&sandbox_cwd),
         &codex_linux_sandbox_exe,
+        /*use_legacy_landlock*/ false,
         /*stdout_stream*/ None,
     )
     .await;
@@ -509,6 +525,7 @@ async fn sandbox_blocks_git_and_codex_writes_inside_writable_root() {
             ],
             &[tmpdir.path().to_path_buf()],
             LONG_TIMEOUT_MS,
+            /*use_legacy_landlock*/ false,
             /*network_access*/ true,
         )
         .await,
@@ -524,6 +541,7 @@ async fn sandbox_blocks_git_and_codex_writes_inside_writable_root() {
             ],
             &[tmpdir.path().to_path_buf()],
             LONG_TIMEOUT_MS,
+            /*use_legacy_landlock*/ false,
             /*network_access*/ true,
         )
         .await,
@@ -560,6 +578,7 @@ async fn sandbox_blocks_codex_symlink_replacement_attack() {
             ],
             &[tmpdir.path().to_path_buf()],
             LONG_TIMEOUT_MS,
+            /*use_legacy_landlock*/ false,
             /*network_access*/ true,
         )
         .await,
@@ -802,6 +821,7 @@ async fn sandbox_blocks_explicit_split_policy_carveouts_under_bwrap() {
             ],
             permission_profile,
             LONG_TIMEOUT_MS,
+            /*use_legacy_landlock*/ false,
         )
         .await,
         "explicit split-policy carveout should be denied under bubblewrap",
@@ -878,6 +898,7 @@ async fn sandbox_reenables_writable_subpaths_under_unreadable_parents() {
         ],
         permission_profile,
         LONG_TIMEOUT_MS,
+        /*use_legacy_landlock*/ false,
     )
     .await
     .expect("nested writable carveout should execute under bubblewrap");
@@ -926,6 +947,7 @@ async fn sandbox_blocks_root_read_carveouts_under_bwrap() {
             ],
             permission_profile,
             LONG_TIMEOUT_MS,
+            /*use_legacy_landlock*/ false,
         )
         .await,
         "root-read carveout should be denied under bubblewrap",

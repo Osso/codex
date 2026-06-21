@@ -378,6 +378,10 @@ impl Features {
         self.enabled(Feature::Apps) && has_chatgpt_auth
     }
 
+    pub fn use_legacy_landlock(&self) -> bool {
+        self.enabled(Feature::UseLegacyLandlock)
+    }
+
     pub fn enable(&mut self, f: Feature) -> &mut Self {
         self.enabled.insert(f);
         self

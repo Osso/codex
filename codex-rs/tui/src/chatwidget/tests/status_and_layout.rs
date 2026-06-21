@@ -432,6 +432,7 @@ async fn configured_pet_load_is_deferred_until_after_construction() {
         status_line_invalid_items_warned: Arc::new(AtomicBool::new(false)),
         terminal_title_invalid_items_warned: Arc::new(AtomicBool::new(false)),
         session_telemetry,
+        feedback: codex_feedback::CodexFeedback::new(),
     };
 
     let chat = ChatWidget::new_with_app_event(init);
@@ -2845,8 +2846,8 @@ async fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals()
 
     chat.on_task_started();
     chat.apply_runtime_metrics_delta(RuntimeMetricsSummary {
-        responses_api_engine_iapi_ttft_ms: 120.0,
-        responses_api_engine_service_tbt_ms: 50.0,
+        responses_api_engine_iapi_ttft_ms: 120,
+        responses_api_engine_service_tbt_ms: 50,
         ..RuntimeMetricsSummary::default()
     });
 
@@ -2859,7 +2860,7 @@ async fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals()
     assert!(first_log.contains("TBT: 50ms (service)"));
 
     chat.apply_runtime_metrics_delta(RuntimeMetricsSummary {
-        responses_api_engine_iapi_ttft_ms: 80.0,
+        responses_api_engine_iapi_ttft_ms: 80,
         ..RuntimeMetricsSummary::default()
     });
 

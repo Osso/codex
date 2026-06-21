@@ -9,6 +9,9 @@ use crate::app_command::AppCommand;
 use crate::app_event::AppEvent;
 use crate::app_event::ExitMode;
 use crate::app_event::FeedbackCategory;
+use codex_app_server_protocol::FeedbackUploadParams;
+use codex_app_server_protocol::FeedbackUploadResponse;
+use crate::bottom_pane::FeedbackAudience;
 use crate::app_event::HistoryLookupResponse;
 use crate::app_event::PermissionProfileSelection;
 use crate::app_event::PluginLocation;
@@ -266,6 +269,25 @@ fn collab_receiver_thread_ids(notification: &ServerNotification) -> Option<&[Str
 }
 
 fn collab_receiver_is_final(notification: &ServerNotification, receiver_thread_id: &str) -> bool {
+    match notification {
+        ServerNotification::ItemCompleted(notification) => match &notification.item {
+            ThreadItem::CollabAgentToolCall { agents_states, .. } => {
+                agents_states.get(receiver_thread_id).is_some_and(|state| {
+                    matches!(
+                        &state.status,
+                        codex_app_server_protocol::CollabAgentStatus::Completed
+                            | codex_app_server_protocol::CollabAgentStatus::Errored
+                            | codex_app_server_protocol::CollabAgentStatus::Shutdown
+                            | codex_app_server_protocol::CollabAgentStatus::NotFound
+                    )
+                })
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn sub_agent_activity_item(notification: &ServerNotification) -> Option<&ThreadItem> {
     match notification {
         ServerNotification::ItemStarted(notification) => match &notification.item {
@@ -547,6 +569,7 @@ pub(crate) struct App {
     /// This is used after a confirmed thread rollback to ensure scrollback reflects the trimmed
     /// transcript cells.
     pub(crate) backtrack_render_pending: bool,
+    feedback_audience: FeedbackAudience,
     environment_manager: Arc<EnvironmentManager>,
     app_server_target: AppServerTarget,
     /// Set when the user confirms an update; propagated on exit.
@@ -750,6 +773,7 @@ impl App {
             status_line_invalid_items_warned: self.status_line_invalid_items_warned.clone(),
             terminal_title_invalid_items_warned: self.terminal_title_invalid_items_warned.clone(),
             session_telemetry: self.session_telemetry.clone(),
+            feedback: codex_feedback::CodexFeedback::new(),
         }
     }
 
@@ -903,6 +927,7 @@ impl App {
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
                     session_telemetry: session_telemetry.clone(),
+                    feedback: codex_feedback::CodexFeedback::new(),
                 };
                 let mut chat_widget = ChatWidget::new_with_app_event(init);
                 chat_widget.set_queue_submissions_until_session_configured(/*queue*/ true);
@@ -938,6 +963,7 @@ impl App {
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
                     session_telemetry: session_telemetry.clone(),
+                    feedback: codex_feedback::CodexFeedback::new(),
                 };
                 (ChatWidget::new_with_app_event(init), Some(resumed))
             }
@@ -976,6 +1002,7 @@ impl App {
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
                     session_telemetry: session_telemetry.clone(),
+                    feedback: codex_feedback::CodexFeedback::new(),
                 };
                 (ChatWidget::new_with_app_event(init), Some(forked))
             }
@@ -1025,6 +1052,10 @@ See the Codex keymap documentation for supported actions and examples."
             skill_load_warnings: SkillLoadWarningState::default(),
             backtrack: BacktrackState::default(),
             backtrack_render_pending: false,
+            // TODO: plumb FeedbackAudience from AppServerBootstrap once that field is
+            // restored in app_server_session.rs; defaulting to External preserves
+            // safe (non-employee) feedback routing.
+            feedback_audience: FeedbackAudience::External,
             environment_manager,
             app_server_target,
             pending_update_action: None,

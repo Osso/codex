@@ -25,6 +25,7 @@ pub fn create_linux_sandbox_command_args_for_permission_profile(
     command_cwd: &Path,
     permission_profile: &PermissionProfile,
     sandbox_policy_cwd: &Path,
+    use_legacy_landlock: bool,
     allow_network_for_proxy: bool,
 ) -> Vec<String> {
     let permission_profile_json = serde_json::to_string(permission_profile)
@@ -47,6 +48,9 @@ pub fn create_linux_sandbox_command_args_for_permission_profile(
         permission_profile_json,
     ];
     // Proxy-only networking requires bubblewrap's isolated network namespace.
+    if use_legacy_landlock && !allow_network_for_proxy {
+        linux_cmd.push("--use-legacy-landlock".to_string());
+    }
     if allow_network_for_proxy {
         linux_cmd.push("--allow-network-for-proxy".to_string());
     }
@@ -62,6 +66,7 @@ fn create_linux_sandbox_command_args(
     command: Vec<String>,
     command_cwd: &Path,
     sandbox_policy_cwd: &Path,
+    use_legacy_landlock: bool,
     allow_network_for_proxy: bool,
 ) -> Vec<String> {
     let command_cwd = command_cwd
@@ -80,6 +85,9 @@ fn create_linux_sandbox_command_args(
         command_cwd,
     ];
     // Proxy-only networking requires bubblewrap's isolated network namespace.
+    if use_legacy_landlock && !allow_network_for_proxy {
+        linux_cmd.push("--use-legacy-landlock".to_string());
+    }
     if allow_network_for_proxy {
         linux_cmd.push("--allow-network-for-proxy".to_string());
     }

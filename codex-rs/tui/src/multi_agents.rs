@@ -301,6 +301,56 @@ pub(crate) fn tool_call_history_cell(
     }
 }
 
+pub(crate) fn sub_agent_activity_display(item: &ThreadItem) -> Option<SubAgentActivityDisplay> {
+    let ThreadItem::SubAgentActivity {
+        kind,
+        agent_thread_id,
+        agent_path,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    Some(SubAgentActivityDisplay {
+        thread_id: parse_thread_id(agent_thread_id)?,
+        agent_path: agent_path.clone(),
+        is_running_hint: !matches!(kind, SubAgentActivityKind::Interrupted),
+    })
+}
+
+pub(crate) fn sub_agent_activity_history_cell(item: &ThreadItem) -> Option<PlainHistoryCell> {
+    let ThreadItem::SubAgentActivity {
+        kind, agent_path, ..
+    } = item
+    else {
+        return None;
+    };
+    Some(collab_event(
+        sub_agent_activity_title(*kind, agent_path),
+        Vec::new(),
+    ))
+}
+
+pub(crate) fn sub_agent_activity_summary(kind: SubAgentActivityKind, agent_path: &str) -> String {
+    match kind {
+        SubAgentActivityKind::Started => format!("Started `{agent_path}`"),
+        SubAgentActivityKind::Interacted => format!("Interacted with `{agent_path}`"),
+        SubAgentActivityKind::Interrupted => format!("Interrupted `{agent_path}`"),
+    }
+}
+
+fn sub_agent_activity_title(kind: SubAgentActivityKind, agent_path: &str) -> Line<'static> {
+    let (prefix, path) = match kind {
+        SubAgentActivityKind::Started => ("Started ", agent_path),
+        SubAgentActivityKind::Interacted => ("Interacted with ", agent_path),
+        SubAgentActivityKind::Interrupted => ("Interrupted ", agent_path),
+    };
+    title_spans_line(vec![
+        Span::from(prefix).bold(),
+        Span::from(format!("`{path}`")).cyan(),
+    ])
+}
+
 pub(crate) fn spawn_end(
     new_thread_id: Option<ThreadId>,
     prompt: &str,

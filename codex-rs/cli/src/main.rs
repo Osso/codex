@@ -147,9 +147,6 @@ enum Subcommand {
     /// Manage Codex plugins.
     Plugin(PluginCli),
 
-    /// Start Codex as an MCP server (stdio).
-    McpServer(McpServerCommand),
-
     /// [experimental] Run the app server or related tooling.
     AppServer(AppServerCommand),
 
@@ -281,13 +278,6 @@ struct ReviewCommand {
 
     #[clap(flatten)]
     args: ReviewArgs,
-}
-
-#[derive(Debug, Parser)]
-struct McpServerCommand {
-    /// Error out when config.toml contains fields that are not recognized by this version of Codex.
-    #[arg(long = "strict-config", default_value_t = false)]
-    strict_config: bool,
 }
 
 #[derive(Debug, Parser)]
@@ -1048,19 +1038,6 @@ async fn cli_main(
             );
             codex_exec::run_main(exec_cli, arg0_paths.clone()).await?;
         }
-        Some(Subcommand::McpServer(McpServerCommand { strict_config })) => {
-            reject_remote_mode_for_subcommand(
-                root_remote.as_deref(),
-                root_remote_auth_token_env.as_deref(),
-                "mcp-server",
-            )?;
-            codex_mcp_server::run_main(
-                arg0_paths.clone(),
-                root_config_overrides,
-                strict_config || root_strict_config,
-            )
-            .await?;
-        }
         Some(Subcommand::Mcp(mut mcp_cli)) => {
             reject_remote_mode_for_subcommand(
                 root_remote.as_deref(),
@@ -1433,19 +1410,6 @@ async fn cli_main(
                 &arg0_paths,
             )
             .await?;
-        }
-        Some(Subcommand::Cloud(mut cloud_cli)) => {
-            reject_remote_mode_for_subcommand(
-                root_remote.as_deref(),
-                root_remote_auth_token_env.as_deref(),
-                "cloud",
-            )?;
-            prepend_config_flags(
-                &mut cloud_cli.config_overrides,
-                root_config_overrides.clone(),
-            );
-            codex_cloud_tasks::run_main(cloud_cli, arg0_paths.codex_linux_sandbox_exe.clone())
-                .await?;
         }
         Some(Subcommand::Sandbox(mut sandbox_cli)) => {
             #[cfg(target_os = "windows")]
@@ -2089,7 +2053,6 @@ fn unsupported_subcommand_name_for_strict_config(
         None
         | Some(Subcommand::Exec(_))
         | Some(Subcommand::Review(_))
-        | Some(Subcommand::McpServer(_))
         | Some(Subcommand::ExecServer(_))
         | Some(Subcommand::Resume(_))
         | Some(Subcommand::Archive(_))
@@ -2110,14 +2073,12 @@ fn unsupported_subcommand_name_for_strict_config(
         Some(Subcommand::Logout(_)) => Some("logout"),
         Some(Subcommand::Completion(_)) => Some("completion"),
         Some(Subcommand::Update) => Some("update"),
-        Some(Subcommand::Cloud(_)) => Some("cloud"),
         Some(Subcommand::Sandbox(_)) => Some("sandbox"),
         Some(Subcommand::Debug(_)) => Some("debug"),
         Some(Subcommand::Execpolicy(_)) => Some("execpolicy"),
-        Some(Subcommand::Apply(_)) => Some("apply"),
-        Some(Subcommand::ResponsesApiProxy(_)) => Some("responses-api-proxy"),
         Some(Subcommand::StdioToUds(_)) => Some("stdio-to-uds"),
         Some(Subcommand::Features(_)) => Some("features"),
+        Some(Subcommand::Hooks(_)) => Some("hooks"),
     }
 }
 
@@ -2465,6 +2426,237 @@ fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli)
         .config_overrides
         .raw_overrides
         .extend(config_overrides.raw_overrides);
+}
+
+#[derive(Debug, Deserialize)]
+struct ClaudeSettings {
+    #[serde(default)]
+    hooks: ClaudeHooks,
+    #[serde(default, rename = "permissionPromptTool")]
+    permission_prompt_tool: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ClaudeHooks {
+    #[serde(default, rename = "PreToolUse")]
+    pre_tool_use: Vec<ClaudeHookMatcher>,
+    #[serde(default, rename = "PostToolUse")]
+    post_tool_use: Vec<ClaudeHookMatcher>,
+    #[serde(default, rename = "UserPromptSubmit")]
+    user_prompt_submit: Vec<ClaudeHookMatcher>,
+    #[serde(default, rename = "SessionStart")]
+    session_start: Vec<ClaudeHookMatcher>,
+    #[serde(default, rename = "Stop")]
+    stop: Vec<ClaudeHookMatcher>,
+    #[serde(default, rename = "SessionEnd")]
+    session_end: Vec<ClaudeHookMatcher>,
+    #[serde(default, rename = "SubagentStart")]
+    subagent_start: Vec<ClaudeHookMatcher>,
+    #[serde(default, rename = "SubagentStop")]
+    subagent_stop: Vec<ClaudeHookMatcher>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClaudeHookMatcher {
+    #[serde(default)]
+    matcher: Option<String>,
+    #[serde(default)]
+    hooks: Vec<ClaudeCommandHook>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClaudeCommandHook {
+    #[serde(rename = "type")]
+    hook_type: String,
+    command: String,
+    #[serde(default)]
+    timeout: Option<u64>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ClaudeHookImportSummary {
+    imported_rules: usize,
+    skipped_rules: usize,
+    skipped_hooks: usize,
+}
+
+async fn import_claude_hooks(path: &PathBuf) -> anyhow::Result<()> {
+    let json = tokio::fs::read_to_string(path).await?;
+    let settings: ClaudeSettings = serde_json::from_str(&json)?;
+
+    let codex_home = find_codex_home()?;
+    tokio::fs::create_dir_all(&codex_home).await?;
+    let config_path = codex_home.join("config.toml");
+    let doc = match tokio::fs::read_to_string(&config_path).await {
+        Ok(existing) => existing.parse::<toml_edit::DocumentMut>()?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => toml_edit::DocumentMut::new(),
+        Err(err) => return Err(err.into()),
+    };
+    let mut doc = doc;
+    let summary = apply_claude_settings_to_doc(&mut doc, settings);
+    tokio::fs::write(&config_path, doc.to_string()).await?;
+
+    println!(
+        "Imported {} Claude hook rules into {} (skipped {} rules, {} non-command hooks).",
+        summary.imported_rules,
+        config_path.display(),
+        summary.skipped_rules,
+        summary.skipped_hooks
+    );
+    Ok(())
+}
+
+fn apply_claude_settings_to_doc(
+    doc: &mut toml_edit::DocumentMut,
+    settings: ClaudeSettings,
+) -> ClaudeHookImportSummary {
+    let (hooks, summary) = map_claude_hooks(settings.hooks);
+    doc["hooks"] = hooks_to_item(&hooks);
+    if let Some(permission_prompt_tool) = settings.permission_prompt_tool {
+        doc["permission_prompt_tool"] = toml_edit::value(permission_prompt_tool);
+    }
+    summary
+}
+
+fn map_claude_hooks(hooks: ClaudeHooks) -> (HookEventsToml, ClaudeHookImportSummary) {
+    let mut summary = ClaudeHookImportSummary::default();
+    let pre_tool_use = map_claude_rule_list(hooks.pre_tool_use, &mut summary);
+    let post_tool_use = map_claude_rule_list(hooks.post_tool_use, &mut summary);
+    let user_prompt_submit = map_claude_rule_list(hooks.user_prompt_submit, &mut summary);
+    let session_start = map_claude_rule_list(hooks.session_start, &mut summary);
+    let stop = map_claude_rule_list(hooks.stop, &mut summary);
+    count_unsupported_claude_rules(hooks.session_end, &mut summary);
+    count_unsupported_claude_rules(hooks.subagent_start, &mut summary);
+    count_unsupported_claude_rules(hooks.subagent_stop, &mut summary);
+
+    (
+        HookEventsToml {
+            pre_tool_use,
+            post_tool_use,
+            user_prompt_submit,
+            session_start,
+            stop,
+            ..Default::default()
+        },
+        summary,
+    )
+}
+
+fn map_claude_rule_list(
+    rules: Vec<ClaudeHookMatcher>,
+    summary: &mut ClaudeHookImportSummary,
+) -> Vec<MatcherGroup> {
+    rules
+        .into_iter()
+        .filter_map(|rule| {
+            let total_hooks = rule.hooks.len();
+            let commands = rule
+                .hooks
+                .into_iter()
+                .filter(|hook| hook.hook_type == "command")
+                .map(|hook| HookHandlerConfig::Command {
+                    command: hook.command,
+                    command_windows: None,
+                    timeout_sec: hook.timeout,
+                    r#async: false,
+                    status_message: None,
+                })
+                .collect::<Vec<_>>();
+            summary.skipped_hooks += total_hooks.saturating_sub(commands.len());
+            if commands.is_empty() {
+                summary.skipped_rules += 1;
+                None
+            } else {
+                summary.imported_rules += 1;
+                Some(MatcherGroup {
+                    matcher: rule.matcher,
+                    hooks: commands,
+                })
+            }
+        })
+        .collect()
+}
+
+fn count_unsupported_claude_rules(
+    rules: Vec<ClaudeHookMatcher>,
+    summary: &mut ClaudeHookImportSummary,
+) {
+    summary.skipped_rules += rules.len();
+    summary.skipped_hooks += rules
+        .into_iter()
+        .map(|rule| rule.hooks.len())
+        .sum::<usize>();
+}
+
+fn hooks_to_item(hooks: &HookEventsToml) -> toml_edit::Item {
+    let mut hooks_table = toml_edit::Table::new();
+    set_hook_rule_array(&mut hooks_table, "PreToolUse", &hooks.pre_tool_use);
+    set_hook_rule_array(&mut hooks_table, "PostToolUse", &hooks.post_tool_use);
+    set_hook_rule_array(
+        &mut hooks_table,
+        "UserPromptSubmit",
+        &hooks.user_prompt_submit,
+    );
+    set_hook_rule_array(&mut hooks_table, "SessionStart", &hooks.session_start);
+    set_hook_rule_array(&mut hooks_table, "Stop", &hooks.stop);
+    toml_edit::Item::Table(hooks_table)
+}
+
+fn set_hook_rule_array(hooks_table: &mut toml_edit::Table, key: &str, rules: &[MatcherGroup]) {
+    if rules.is_empty() {
+        return;
+    }
+    let mut rules_array = toml_edit::ArrayOfTables::new();
+    for rule in rules {
+        rules_array.push(hook_rule_to_table(rule));
+    }
+    hooks_table[key] = toml_edit::Item::ArrayOfTables(rules_array);
+}
+
+fn hook_rule_to_table(rule: &MatcherGroup) -> toml_edit::Table {
+    let mut rule_table = toml_edit::Table::new();
+    if let Some(matcher) = rule.matcher.as_deref() {
+        rule_table["matcher"] = toml_edit::value(matcher);
+    }
+
+    let mut hook_array = toml_edit::ArrayOfTables::new();
+    for hook in &rule.hooks {
+        if let Some(hook_table) = command_hook_to_table(hook) {
+            hook_array.push(hook_table);
+        }
+    }
+    rule_table["hooks"] = toml_edit::Item::ArrayOfTables(hook_array);
+    rule_table
+}
+
+fn command_hook_to_table(hook: &HookHandlerConfig) -> Option<toml_edit::Table> {
+    let HookHandlerConfig::Command {
+        command,
+        command_windows,
+        timeout_sec,
+        r#async,
+        status_message,
+    } = hook
+    else {
+        return None;
+    };
+
+    let mut hook_table = toml_edit::Table::new();
+    hook_table["type"] = toml_edit::value("command");
+    hook_table["command"] = toml_edit::value(command.clone());
+    if let Some(command_windows) = command_windows {
+        hook_table["command_windows"] = toml_edit::value(command_windows.clone());
+    }
+    if let Some(timeout_sec) = timeout_sec {
+        hook_table["timeout"] = toml_edit::value(i64::try_from(*timeout_sec).unwrap_or(i64::MAX));
+    }
+    if *r#async {
+        hook_table["async"] = toml_edit::value(true);
+    }
+    if let Some(status_message) = status_message {
+        hook_table["statusMessage"] = toml_edit::value(status_message.clone());
+    }
+    Some(hook_table)
 }
 
 fn print_completion(cmd: CompletionCommand) {
@@ -3613,15 +3805,6 @@ mod tests {
     fn strict_config_parses_for_supported_commands() {
         let cli = MultitoolCli::try_parse_from(["codex", "--strict-config"]).expect("parse");
         assert!(cli.interactive.strict_config);
-
-        let cli = MultitoolCli::try_parse_from(["codex", "mcp-server", "--strict-config"])
-            .expect("parse");
-        assert_matches!(
-            cli.subcommand,
-            Some(Subcommand::McpServer(McpServerCommand {
-                strict_config: true,
-            }))
-        );
 
         let cli =
             MultitoolCli::try_parse_from(["codex", "review", "--strict-config", "--uncommitted"])

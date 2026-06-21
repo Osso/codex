@@ -424,6 +424,7 @@ mod tests {
                 cwd_filters: None,
                 archived: false,
                 search_term: None,
+                parent_thread_id: None,
                 use_state_db_only: false,
             })
             .await

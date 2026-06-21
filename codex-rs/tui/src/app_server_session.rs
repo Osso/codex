@@ -107,7 +107,7 @@ use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnSteerParams;
 use codex_app_server_protocol::TurnSteerResponse;
 use codex_app_server_protocol::UserInput;
-use codex_core::telemetry::TelemetryAuthMode;
+use codex_otel::TelemetryAuthMode;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::GuardianAssessmentEvent;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
@@ -311,13 +311,10 @@ impl AppServerSession {
                     }),
                     Some(plan_type),
                     true,
-                )
-            }
-            Some(Account::AmazonBedrock { .. }) => {
-                (None, None, None, None, FeedbackAudience::External, false)
-            }
-            None => (None, None, None, None, FeedbackAudience::External, false),
-        };
+                ),
+                Some(Account::AmazonBedrock { .. }) => (None, None, None, None, false),
+                None => (None, None, None, None, false),
+            };
         Ok(AppServerBootstrap {
             duration: started_at.elapsed(),
             account_email,
@@ -808,7 +805,7 @@ impl AppServerSession {
         thread_id: ThreadId,
         turn_id: String,
         items: Vec<UserInput>,
-        steer_id: Option<String>,
+        _steer_id: Option<String>,
     ) -> std::result::Result<TurnSteerResponse, TypedRequestError> {
         let request_id = self.next_request_id();
         self.client
@@ -818,7 +815,6 @@ impl AppServerSession {
                     thread_id: thread_id.to_string(),
                     client_user_message_id: None,
                     input: items,
-                    steer_id,
                     responsesapi_client_metadata: None,
                     additional_context: None,
                     expected_turn_id: turn_id,

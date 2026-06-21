@@ -873,7 +873,7 @@ impl ChatWidget {
                 description: Some("This app is already installed.".to_string()),
                 selected_description: Some("Advance to the next app.".to_string()),
                 actions: vec![Box::new(|tx| {
-                    tx.send(AppEvent::PluginInstallAuthAdvance);
+                    tx.send(AppEvent::PluginInstallAuthAdvance { refresh_connectors: false });
                 })],
                 ..Default::default()
             });
@@ -887,7 +887,7 @@ impl ChatWidget {
                     "Continue without waiting for refresh to complete.".to_string(),
                 ),
                 actions: vec![Box::new(|tx| {
-                    tx.send(AppEvent::PluginInstallAuthAdvance);
+                    tx.send(AppEvent::PluginInstallAuthAdvance { refresh_connectors: false });
                 })],
                 ..Default::default()
             });

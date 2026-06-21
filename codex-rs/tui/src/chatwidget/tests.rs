@@ -119,8 +119,6 @@ pub(super) use codex_config::RequirementSource;
 pub(super) use codex_config::types::ApprovalsReviewer;
 pub(super) use codex_config::types::Notifications;
 pub(super) use codex_config::types::WindowsSandboxModeToml;
-pub(super) use codex_core::telemetry::RuntimeMetricsSummary;
-pub(super) use codex_core::telemetry::SessionTelemetry;
 pub(super) use codex_core_plugins::OPENAI_CURATED_MARKETPLACE_NAME;
 pub(super) use codex_core_skills::model::SkillMetadata;
 pub(super) use codex_features::FEATURES;

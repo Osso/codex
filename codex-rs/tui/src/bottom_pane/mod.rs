@@ -18,6 +18,7 @@ use std::path::PathBuf;
 
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crate::app_event::AppEvent;
+use crate::app_event::ConnectorsSnapshot;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::pending_input_preview::PendingInputPreview;
 use crate::bottom_pane::pending_thread_approvals::PendingThreadApprovals;
@@ -53,6 +54,7 @@ use std::time::Instant;
 mod action_required_title;
 mod app_link_view;
 mod approval_overlay;
+mod feedback_view;
 mod hooks_browser_view;
 mod mcp_server_elicitation;
 mod multi_select_picker;
@@ -70,6 +72,11 @@ pub(crate) use app_link_view::AppLinkViewParams;
 pub(crate) use approval_overlay::ApprovalOverlay;
 pub(crate) use approval_overlay::ApprovalRequest;
 pub(crate) use approval_overlay::format_requested_permissions_rule;
+pub(crate) use feedback_view::FeedbackAudience;
+pub(crate) use feedback_view::FeedbackNoteView;
+pub(crate) use feedback_view::feedback_classification;
+pub(crate) use feedback_view::feedback_success_cell;
+pub(crate) use feedback_view::feedback_upload_consent_params;
 pub(crate) use hooks_browser_view::HooksBrowserView;
 pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
@@ -300,6 +307,15 @@ impl BottomPane {
     pub fn set_image_paste_enabled(&mut self, enabled: bool) {
         self.composer.set_image_paste_enabled(enabled);
         self.request_redraw();
+    }
+
+    pub fn set_connectors_snapshot(&mut self, snapshot: Option<ConnectorsSnapshot>) {
+        self.composer.set_connector_mentions(snapshot);
+        self.request_redraw();
+    }
+
+    pub fn set_connectors_enabled(&mut self, enabled: bool) {
+        self.composer.set_connectors_enabled(enabled);
     }
 
     pub fn set_plugin_mentions(&mut self, plugins: Option<Vec<PluginCapabilitySummary>>) {
@@ -1803,13 +1819,23 @@ impl Renderable for ChatComposerRightReserveRenderable<'_> {
             /*mask_char*/ None,
             self.right_reserve,
         );
+    }
+
     fn desired_height(&self, width: u16) -> u16 {
         self.composer
             .desired_height_with_textarea_right_reserve(width, self.right_reserve)
+    }
+
     fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
+        self.composer
             .cursor_pos_with_textarea_right_reserve(area, self.right_reserve)
+    }
+
     fn cursor_style(&self, area: Rect) -> crossterm::cursor::SetCursorStyle {
         self.composer.cursor_style(area)
+    }
+}
+
 impl Renderable for BottomPane {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         self.as_renderable().render(area, buf);

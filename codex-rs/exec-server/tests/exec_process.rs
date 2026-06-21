@@ -19,6 +19,7 @@ use codex_exec_server::WriteStatus;
 use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
+use test_case::test_case;
 use tokio::sync::watch;
 use tokio::time::Duration;
 use tokio::time::sleep;
@@ -26,6 +27,8 @@ use tokio::time::timeout;
 
 use common::DELAYED_OUTPUT_AFTER_EXIT_PARENT_ARG;
 use common::current_test_binary_helper_paths;
+use common::exec_server::ExecServerHarness;
+use common::exec_server::exec_server;
 
 struct ProcessContext {
     backend: Arc<dyn ExecBackend>,
@@ -65,8 +68,8 @@ async fn create_process_context(use_remote: bool) -> Result<ProcessContext> {
     }
 }
 
-async fn assert_exec_process_starts_and_exits() -> Result<()> {
-    let context = create_process_context().await?;
+async fn assert_exec_process_starts_and_exits(use_remote: bool) -> Result<()> {
+    let context = create_process_context(use_remote).await?;
     let session = context
         .backend
         .start(ExecParams {
@@ -201,8 +204,8 @@ async fn collect_process_event_snapshots(
     }
 }
 
-async fn assert_exec_process_streams_output() -> Result<()> {
-    let context = create_process_context().await?;
+async fn assert_exec_process_streams_output(use_remote: bool) -> Result<()> {
+    let context = create_process_context(use_remote).await?;
     let process_id = "proc-stream".to_string();
     let session = context
         .backend
@@ -232,8 +235,8 @@ async fn assert_exec_process_streams_output() -> Result<()> {
     Ok(())
 }
 
-async fn assert_exec_process_pushes_events() -> Result<()> {
-    let context = create_process_context().await?;
+async fn assert_exec_process_pushes_events(use_remote: bool) -> Result<()> {
+    let context = create_process_context(use_remote).await?;
     let process_id = "proc-events".to_string();
     let session = context
         .backend
@@ -279,8 +282,8 @@ async fn assert_exec_process_pushes_events() -> Result<()> {
     Ok(())
 }
 
-async fn assert_exec_process_replays_events_after_close() -> Result<()> {
-    let context = create_process_context().await?;
+async fn assert_exec_process_replays_events_after_close(use_remote: bool) -> Result<()> {
+    let context = create_process_context(use_remote).await?;
     let process_id = "proc-events-late".to_string();
     let session = context
         .backend
@@ -322,8 +325,10 @@ async fn assert_exec_process_replays_events_after_close() -> Result<()> {
     Ok(())
 }
 
-async fn assert_exec_process_retains_output_after_exit_until_streams_close() -> Result<()> {
-    let context = create_process_context().await?;
+async fn assert_exec_process_retains_output_after_exit_until_streams_close(
+    use_remote: bool,
+) -> Result<()> {
+    let context = create_process_context(use_remote).await?;
     let (helper_binary, _) = current_test_binary_helper_paths()?;
     let release_dir = TempDir::new()?;
     let release_path = release_dir.path().join("release-delayed-output");
@@ -395,8 +400,8 @@ async fn assert_exec_process_retains_output_after_exit_until_streams_close() -> 
     Ok(())
 }
 
-async fn assert_exec_process_write_then_read() -> Result<()> {
-    let context = create_process_context().await?;
+async fn assert_exec_process_write_then_read(use_remote: bool) -> Result<()> {
+    let context = create_process_context(use_remote).await?;
     let process_id = "proc-stdin".to_string();
     let session = context
         .backend
@@ -435,8 +440,8 @@ async fn assert_exec_process_write_then_read() -> Result<()> {
     Ok(())
 }
 
-async fn assert_exec_process_write_then_read_without_tty() -> Result<()> {
-    let context = create_process_context().await?;
+async fn assert_exec_process_write_then_read_without_tty(use_remote: bool) -> Result<()> {
+    let context = create_process_context(use_remote).await?;
     let process_id = "proc-stdin-pipe".to_string();
     let session = context
         .backend
@@ -468,8 +473,8 @@ async fn assert_exec_process_write_then_read_without_tty() -> Result<()> {
     Ok(())
 }
 
-async fn assert_exec_process_rejects_write_without_pipe_stdin() -> Result<()> {
-    let context = create_process_context().await?;
+async fn assert_exec_process_rejects_write_without_pipe_stdin(use_remote: bool) -> Result<()> {
+    let context = create_process_context(use_remote).await?;
     let process_id = "proc-stdin-closed".to_string();
     let session = context
         .backend
@@ -779,56 +784,72 @@ async fn remote_exec_process_recovers_after_transport_disconnect() -> Result<()>
 #[test_case(true ; "remote")]
 #[cfg_attr(not(unix), ignore = "Unix-only exec-server process test")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_process_streams_output() -> Result<()> {
-    assert_exec_process_streams_output().await
+// Serialize tests that launch a real exec-server process through the full CLI.
+#[serial_test::serial(remote_exec_server)]
+async fn exec_process_starts_and_exits(use_remote: bool) -> Result<()> {
+    assert_exec_process_starts_and_exits(use_remote).await
 }
 
 #[test_case(false ; "local")]
 #[test_case(true ; "remote")]
 #[cfg_attr(not(unix), ignore = "Unix-only exec-server process test")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_process_pushes_events() -> Result<()> {
-    assert_exec_process_pushes_events().await
+// Serialize tests that launch a real exec-server process through the full CLI.
+#[serial_test::serial(remote_exec_server)]
+async fn exec_process_streams_output(use_remote: bool) -> Result<()> {
+    assert_exec_process_streams_output(use_remote).await
 }
 
 #[test_case(false ; "local")]
 #[test_case(true ; "remote")]
 #[cfg_attr(not(unix), ignore = "Unix-only exec-server process test")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_process_replays_events_after_close() -> Result<()> {
-    assert_exec_process_replays_events_after_close().await
+// Serialize tests that launch a real exec-server process through the full CLI.
+#[serial_test::serial(remote_exec_server)]
+async fn exec_process_pushes_events(use_remote: bool) -> Result<()> {
+    assert_exec_process_pushes_events(use_remote).await
 }
 
 #[test_case(false ; "local")]
 #[test_case(true ; "remote")]
 #[cfg_attr(not(unix), ignore = "Unix-only exec-server process test")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_process_retains_output_after_exit_until_streams_close() -> Result<()> {
-    assert_exec_process_retains_output_after_exit_until_streams_close().await
+// Serialize tests that launch a real exec-server process through the full CLI.
+#[serial_test::serial(remote_exec_server)]
+async fn exec_process_replays_events_after_close(use_remote: bool) -> Result<()> {
+    assert_exec_process_replays_events_after_close(use_remote).await
 }
 
 #[test_case(false ; "local")]
 #[test_case(true ; "remote")]
 #[cfg_attr(not(unix), ignore = "Unix-only exec-server process test")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_process_write_then_read() -> Result<()> {
-    assert_exec_process_write_then_read().await
+// Serialize tests that launch a real exec-server process through the full CLI.
+#[serial_test::serial(remote_exec_server)]
+async fn exec_process_retains_output_after_exit_until_streams_close(
+    use_remote: bool,
+) -> Result<()> {
+    assert_exec_process_retains_output_after_exit_until_streams_close(use_remote).await
 }
 
 #[test_case(false ; "local")]
 #[test_case(true ; "remote")]
 #[cfg_attr(not(unix), ignore = "Unix-only exec-server process test")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_process_write_then_read_without_tty() -> Result<()> {
-    assert_exec_process_write_then_read_without_tty().await
+// Serialize tests that launch a real exec-server process through the full CLI.
+#[serial_test::serial(remote_exec_server)]
+async fn exec_process_write_then_read(use_remote: bool) -> Result<()> {
+    assert_exec_process_write_then_read(use_remote).await
 }
 
 #[test_case(false ; "local")]
 #[test_case(true ; "remote")]
 #[cfg_attr(not(unix), ignore = "Unix-only exec-server process test")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_process_rejects_write_without_pipe_stdin() -> Result<()> {
-    assert_exec_process_rejects_write_without_pipe_stdin().await
+// Serialize tests that launch a real exec-server process through the full CLI.
+#[serial_test::serial(remote_exec_server)]
+async fn exec_process_write_then_read_without_tty(use_remote: bool) -> Result<()> {
+    assert_exec_process_write_then_read_without_tty(use_remote).await
 }
 
 #[test_case(false ; "local")]

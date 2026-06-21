@@ -313,7 +313,7 @@ impl ChatWidget {
                 self.app_event_tx.send(AppEvent::ForkCurrentSession);
             }
             SlashCommand::App => {
-                let Some(thread_id) = self.thread_id else {
+                if self.thread_id.is_none() {
                     self.add_error_message(
                         "Session is still starting; try /app again in a moment.".to_string(),
                     );
@@ -323,9 +323,6 @@ impl ChatWidget {
             }
             SlashCommand::SpecValidation => {
                 self.dispatch_registered_slash_command_handler(cmd);
-                };
-                self.app_event_tx
-                    .send(AppEvent::OpenDesktopThread { thread_id });
             }
             SlashCommand::Init => {
                 const INIT_PROMPT: &str = include_str!("../../prompt_for_init_command.md");
@@ -383,15 +380,13 @@ impl ChatWidget {
                 }
                 self.open_collaboration_modes_popup();
             }
-            SlashCommand::Side => {
-                self.request_empty_side_conversation();
             SlashCommand::Side | SlashCommand::Btw => {
                 self.request_empty_side_conversation(cmd);
             }
             SlashCommand::Agent | SlashCommand::MultiAgents => {
                 self.app_event_tx.send(AppEvent::OpenAgentPicker);
             }
-            SlashCommand::Approvals => {
+            SlashCommand::Approvals | SlashCommand::Permissions => {
                 self.open_approvals_popup();
             }
             SlashCommand::Sandbox => {
@@ -594,6 +589,12 @@ impl ChatWidget {
                         /*hint*/ None,
                     );
                 }
+            }
+            SlashCommand::Feedback => {
+                self.app_event_tx.send(AppEvent::OpenFeedbackNote {
+                    category: crate::app_event::FeedbackCategory::Bug,
+                    include_logs: true,
+                });
             }
             SlashCommand::TestApproval => {
                 use std::collections::HashMap;
@@ -1161,7 +1162,6 @@ impl ChatWidget {
             | SlashCommand::App
             | SlashCommand::Rename
             | SlashCommand::TestApproval => QueueDrain::Continue,
-            SlashCommand::New
             SlashCommand::Feedback
             | SlashCommand::New
             | SlashCommand::Archive
@@ -1201,7 +1201,8 @@ impl ChatWidget {
             | SlashCommand::Title
             | SlashCommand::Statusline
             | SlashCommand::Theme
-            | SlashCommand::Pets => QueueDrain::Stop,
+            | SlashCommand::Pets
+            | SlashCommand::Permissions => QueueDrain::Stop,
         }
     }
 

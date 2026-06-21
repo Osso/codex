@@ -378,7 +378,7 @@ impl AppLinkView {
     }
 
     fn refresh_connectors_and_close(&mut self) {
-        self.app_event_tx.send(AppEvent::RefreshConnectors);
+        self.app_event_tx.send(AppEvent::RefreshConnectors { force_refetch: true });
         if self.is_tool_suggestion() {
             self.resolve_elicitation(McpServerElicitationAction::Accept);
         }
@@ -1374,7 +1374,7 @@ mod tests {
 
         view.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         match rx.try_recv() {
-            Ok(AppEvent::RefreshConnectors) => {
+            Ok(AppEvent::RefreshConnectors { .. }) => {
                 // expected
             }
             Ok(other) => panic!("unexpected app event: {other:?}"),

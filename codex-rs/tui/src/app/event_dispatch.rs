@@ -394,11 +394,35 @@ impl App {
                 ));
                 tui.frame_requester().schedule_frame();
             }
+            AppEvent::OpenAppLink {
+                app_id,
+                title,
+                description,
+                instructions,
+                url,
+                is_installed,
+                is_enabled,
+            } => {
+                self.chat_widget
+                    .open_app_link_view(crate::bottom_pane::AppLinkViewParams {
+                        app_id,
+                        title,
+                        description,
+                        instructions,
+                        url,
+                        is_installed,
+                        is_enabled,
+                        suggest_reason: None,
+                        suggestion_type: None,
+                        elicitation_target: None,
+                    });
+            }
             AppEvent::OpenUrlInBrowser { url } => {
                 self.open_url_in_browser(url);
             }
-            AppEvent::RefreshConnectors => {
+            AppEvent::RefreshConnectors { .. } => {
                 // Connector listing UI removed; refresh requests are no-ops.
+            }
             AppEvent::OpenDesktopThread { thread_id } => {
                 self.open_desktop_thread(thread_id);
             }
@@ -426,17 +450,10 @@ impl App {
             AppEvent::ConfiguredPetLoaded { pet_id, result } => {
                 self.handle_configured_pet_loaded(tui, pet_id, result);
             }
-            AppEvent::RefreshConnectors { force_refetch } => {
-                self.chat_widget.refresh_connectors(force_refetch);
-            }
-            AppEvent::PluginInstallAuthAdvance => {
             AppEvent::FetchConnectorsList { force_refetch } => {
                 self.fetch_connectors_list(app_server, force_refetch);
             }
-            AppEvent::PluginInstallAuthAdvance { refresh_connectors } => {
-                if refresh_connectors {
-                    self.chat_widget.refresh_connectors(/*force_refetch*/ true);
-                }
+            AppEvent::PluginInstallAuthAdvance { .. } => {
                 self.chat_widget.advance_plugin_install_auth_flow();
             }
             AppEvent::PluginInstallAuthAbandon => {
@@ -874,9 +891,11 @@ impl App {
                 self.sync_active_thread_service_tier_to_cached_session()
                     .await;
             }
+            AppEvent::UpdateCollaborationMode(mask) => {
+                self.chat_widget.set_collaboration_mask(mask);
+            }
             AppEvent::UpdatePersonality(personality) => {
                 self.on_update_personality(personality);
-            }
                 self.sync_active_thread_personality_setting(app_server, personality)
                     .await;
             }
@@ -892,12 +911,10 @@ impl App {
             }
             AppEvent::OpenFullAccessConfirmation {
                 preset,
-                return_to_sandbox,
+                return_to_sandbox: _,
                 return_to_permissions,
                 profile_selection,
             } => {
-                self.chat_widget
-                    .open_full_access_confirmation(preset, return_to_sandbox);
                 self.chat_widget.open_full_access_confirmation(
                     preset,
                     return_to_permissions,
@@ -918,6 +935,32 @@ impl App {
                     extra_count,
                     failed_scan,
                 );
+            }
+            AppEvent::OpenFeedbackNote {
+                category,
+                include_logs,
+            } => {
+                self.chat_widget.open_feedback_note(category, include_logs);
+            }
+            AppEvent::OpenFeedbackConsent { category } => {
+                self.chat_widget.open_feedback_consent(category);
+            }
+            AppEvent::SubmitFeedback {
+                category,
+                reason,
+                turn_id,
+                include_logs,
+            } => {
+                self.submit_feedback(app_server, category, reason, turn_id, include_logs);
+            }
+            AppEvent::FeedbackSubmitted {
+                origin_thread_id,
+                category,
+                include_logs,
+                result,
+            } => {
+                self.handle_feedback_submitted(origin_thread_id, category, include_logs, result)
+                    .await;
             }
             AppEvent::LaunchExternalEditor => {
                 if self.chat_widget.external_editor_state() == ExternalEditorState::Active {
@@ -1219,17 +1262,6 @@ impl App {
                             &[("result", "success")],
                         );
                     }
-                    let profile = self.active_profile.as_deref();
-                    let elevated_enabled = matches!(mode, WindowsSandboxEnableMode::Elevated);
-                    let builder = ConfigEditsBuilder::new(&self.config.codex_home)
-                        .with_profile(profile)
-                        .set_windows_sandbox_mode(if elevated_enabled {
-                            "elevated"
-                        } else {
-                            "unelevated"
-                        });
-                    match builder.apply().await {
-                        Ok(()) => {
                     let selected_mode = match mode {
                         WindowsSandboxEnableMode::Elevated => WindowsSandboxModeToml::Elevated,
                         WindowsSandboxEnableMode::Legacy => WindowsSandboxModeToml::Unelevated,
@@ -1273,9 +1305,6 @@ impl App {
                                 self.config.permissions.windows_sandbox_mode,
                             );
                             let windows_sandbox_level =
-                                crate::legacy_core::config::windows_sandbox_level_from_config(
-                                    &self.config,
-                                );
                                 crate::windows_sandbox::level_from_config(&self.config);
                             if let Some((sample_paths, extra_count, failed_scan)) =
                                 self.chat_widget.world_writable_warning_details()
@@ -1497,18 +1526,6 @@ impl App {
                     }
                     Err(err) => {
                         tracing::error!(error = %err, "failed to persist service tier selection");
-                        if let Some(profile) = profile {
-                            self.chat_widget.add_error_message(format!(
-                                "Failed to save service tier for profile `{profile}`: {err}"
-                            ));
-                        } else {
-                            self.chat_widget.add_error_message(format!(
-                                "Failed to save default service tier: {err}"
-                            ));
-                        }
-                    }
-                }
-            }
                         self.chat_widget.add_error_message(format!(
                             "Failed to save default service tier: {err}"
                         ));
@@ -1530,6 +1547,34 @@ impl App {
                     AskForApproval::from(self.config.permissions.approval_policy.value());
                 self.runtime_approval_policy_override = Some(approval_policy);
                 self.chat_widget.set_approval_policy(approval_policy);
+                self.sync_active_thread_permission_settings_to_cached_session()
+                    .await;
+            }
+            AppEvent::UpdatePermissionProfile(permission_profile) => {
+                let permission_profile_for_chat = permission_profile.clone();
+                if let Err(err) = self
+                    .chat_widget
+                    .set_permission_profile_with_active_profile(permission_profile_for_chat, None)
+                {
+                    tracing::warn!(%err, "failed to set permission profile on chat config");
+                    self.chat_widget
+                        .add_error_message(format!("Failed to set permission profile: {err}"));
+                    return Ok(AppRunControl::Continue);
+                }
+                if let Err(err) = self
+                    .config
+                    .permissions
+                    .set_permission_profile_from_session_snapshot(
+                        PermissionProfileSnapshot::from_session_snapshot(permission_profile, None),
+                    )
+                {
+                    tracing::warn!(%err, "failed to set permission profile on app config");
+                    self.chat_widget
+                        .add_error_message(format!("Failed to set permission profile: {err}"));
+                    return Ok(AppRunControl::Continue);
+                }
+                self.runtime_permission_profile_override =
+                    Some(RuntimePermissionProfileOverride::from_config(&self.config));
                 self.sync_active_thread_permission_settings_to_cached_session()
                     .await;
             }
@@ -1829,13 +1874,11 @@ impl App {
                 match crate::config_update::write_config_batch(app_server.request_handle(), edits)
                     .await
                 {
-                    Ok(()) => {
+                    Ok(_write_response) => {
                         if let Err(err) = self.refresh_in_memory_config_from_disk().await {
                             tracing::warn!(error = %err, "failed to refresh config after app toggle");
                         }
                         self.chat_widget.submit_op(AppCommand::reload_user_config());
-                    Ok(_) => {
-                        self.chat_widget.update_connector_enabled(&id, enabled);
                     }
                     Err(err) => {
                         self.chat_widget.add_error_message(format!(
@@ -1884,6 +1927,9 @@ impl App {
             }
             AppEvent::OpenSandboxPopup => {
                 self.chat_widget.open_sandbox_popup();
+            }
+            AppEvent::OpenPermissionsPopup => {
+                self.chat_widget.open_permissions_popup();
             }
             AppEvent::OpenReviewBranchPicker(cwd) => {
                 self.chat_widget.show_review_branch_picker(&cwd).await;

@@ -39,6 +39,7 @@ where
         command_cwd.as_path(),
         permission_profile,
         sandbox_policy_cwd,
+        use_legacy_landlock,
         allow_network_for_proxy(/*enforce_managed_network*/ false),
     );
     let codex_linux_sandbox_exe = codex_linux_sandbox_exe.as_ref();

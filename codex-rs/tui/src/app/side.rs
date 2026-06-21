@@ -379,7 +379,7 @@ impl App {
             return true;
         }
 
-        self.discard_side_thread_local(agent_thread_id).await;
+        self.discard_thread_local_state(agent_thread_id).await;
         if return_thread_id != agent_thread_id
             && let Err(err) = self
                 .select_agent_thread(tui, app_server, return_thread_id)

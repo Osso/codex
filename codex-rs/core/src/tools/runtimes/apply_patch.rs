@@ -113,6 +113,7 @@ impl ApplyPatchRuntime {
                 .collect(),
             windows_sandbox_level: attempt.windows_sandbox_level,
             windows_sandbox_private_desktop: attempt.windows_sandbox_private_desktop,
+            use_legacy_landlock: attempt.use_legacy_landlock,
         })
     }
 }

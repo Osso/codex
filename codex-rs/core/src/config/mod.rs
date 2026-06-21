@@ -763,6 +763,12 @@ pub struct Config {
     /// Syntax highlighting theme override (kebab-case name).
     pub tui_theme: Option<String>,
 
+    /// Foreground color override for bold/strong markdown text.
+    pub tui_strong_color: Option<String>,
+
+    /// Foreground color override for inline code in markdown text.
+    pub tui_code_color: Option<String>,
+
     /// Pet id preselected by the terminal pet picker.
     pub tui_pet: Option<String>,
 
@@ -2350,6 +2356,9 @@ pub struct ConfigOverrides {
     pub cwd: Option<PathBuf>,
     pub approval_policy: Option<AskForApproval>,
     pub approvals_reviewer: Option<ApprovalsReviewer>,
+    /// Optional MCP tool identifier (`mcp__server__tool`) used to prompt for
+    /// approval decisions.
+    pub permission_prompt_tool: Option<String>,
     pub sandbox_mode: Option<SandboxMode>,
     pub permission_profile: Option<PermissionProfile>,
     pub default_permissions: Option<String>,
@@ -2377,6 +2386,34 @@ pub struct ConfigOverrides {
 fn dedupe_absolute_paths(paths: &mut Vec<AbsolutePathBuf>) {
     let mut seen = HashSet::new();
     paths.retain(|path| seen.insert(path.clone()));
+}
+
+/// Remove a string-valued CLI override from `cli_overrides`, returning the
+/// last provided value if present.
+pub fn pop_string_cli_override(
+    cli_overrides: &mut Vec<(String, TomlValue)>,
+    key: &str,
+) -> std::io::Result<Option<String>> {
+    let mut value = None;
+    let mut index = 0;
+    while index < cli_overrides.len() {
+        if cli_overrides[index].0 == key {
+            let (_, candidate) = cli_overrides.remove(index);
+            let candidate = match candidate {
+                TomlValue::String(candidate) => candidate,
+                other => {
+                    return Err(std::io::Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("`{key}` override must be a string, got {other}"),
+                    ));
+                }
+            };
+            value = Some(candidate);
+        } else {
+            index += 1;
+        }
+    }
+    Ok(value)
 }
 
 /// Resolves the OSS provider from CLI override or global config.
@@ -2845,6 +2882,7 @@ impl Config {
             review_model: override_review_model,
             cwd,
             approval_policy: approval_policy_override,
+            permission_prompt_tool: _permission_prompt_tool_override,
             approvals_reviewer: approvals_reviewer_override,
             sandbox_mode,
             permission_profile,
@@ -3862,6 +3900,8 @@ impl Config {
                 .unwrap_or(true),
             tui_terminal_title: cfg.tui.as_ref().and_then(|t| t.terminal_title.clone()),
             tui_theme: cfg.tui.as_ref().and_then(|t| t.theme.clone()),
+            tui_strong_color: cfg.tui.as_ref().and_then(|t| t.strong_color.clone()),
+            tui_code_color: cfg.tui.as_ref().and_then(|t| t.code_color.clone()),
             tui_pet: cfg.tui.as_ref().and_then(|t| t.pet.clone()),
             tui_pet_anchor: cfg
                 .tui

@@ -248,6 +248,7 @@ async fn profile_permissions_full_access_opens_confirmation() {
         &events[0],
         AppEvent::OpenFullAccessConfirmation {
             preset,
+            return_to_sandbox: _,
             return_to_permissions: true,
             profile_selection: Some(PermissionProfileSelection {
                 profile_id,
@@ -788,6 +789,7 @@ async fn sandbox_selection_history_snapshot_full_access_to_default() {
         .expect("set permission profile");
 
     chat.open_sandbox_popup();
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
     chat.handle_key_event(KeyEvent::from(KeyCode::Up));
     if popup.contains("Approve for me") {
         chat.handle_key_event(KeyEvent::from(KeyCode::Up));
@@ -1139,6 +1141,7 @@ async fn sandbox_full_access_history_cell_emitted_only_after_confirmation() {
             }
             AppEvent::OpenFullAccessConfirmation {
                 preset,
+                return_to_sandbox: _,
                 return_to_permissions,
                 profile_selection,
             } => {

@@ -316,6 +316,7 @@ impl ChatWidget {
             return vec![Box::new(move |tx| {
                 tx.send(AppEvent::OpenFullAccessConfirmation {
                     preset: preset.clone(),
+                    return_to_sandbox: false,
                     return_to_permissions,
                     profile_selection: profile_selection.clone(),
                 });

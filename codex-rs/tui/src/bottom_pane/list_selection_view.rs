@@ -410,8 +410,8 @@ impl ListSelectionView {
             .map(|tab| tab.id.as_str())
     }
 
-    fn max_visible_rows(&self, len: usize) -> usize {
-        self.max_rows.min(len.max(1))
+    fn max_visible_rows(len: usize) -> usize {
+        MAX_POPUP_ROWS.min(len.max(1))
     }
 
     fn selected_actual_idx(&self) -> Option<usize> {
@@ -480,7 +480,7 @@ impl ListSelectionView {
             .or_else(|| self.first_enabled_visible_idx())
             .or_else(|| (len > 0).then_some(0));
 
-        let visible = self.max_visible_rows(len);
+        let visible = Self::max_visible_rows(len);
         self.state.clamp_selection(len);
         self.state.ensure_visible(len, visible);
 

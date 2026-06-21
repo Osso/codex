@@ -6,6 +6,7 @@ use crate::key_hint;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
 use codex_model_provider_info::DEFAULT_LMSTUDIO_PORT;
+use codex_model_provider_info::LMSTUDIO_OSS_PROVIDER_ID;
 use codex_model_provider_info::DEFAULT_OLLAMA_PORT;
 use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
 use crossterm::event::Event;
@@ -357,6 +358,14 @@ pub async fn select_oss_provider() -> io::Result<OssProviderSelection> {
     result
 }
 
+async fn check_lmstudio_status() -> ProviderStatus {
+    match check_port_status(DEFAULT_LMSTUDIO_PORT).await {
+        Ok(true) => ProviderStatus::Running,
+        Ok(false) => ProviderStatus::NotRunning,
+        Err(_) => ProviderStatus::Unknown,
+    }
+}
+
 async fn check_ollama_status() -> ProviderStatus {
     match check_port_status(DEFAULT_OLLAMA_PORT).await {
         Ok(true) => ProviderStatus::Running,
@@ -385,7 +394,7 @@ mod tests {
 
     #[test]
     fn ctrl_h_l_move_provider_selection() {
-        let mut widget = OssSelectionWidget::new(ProviderStatus::Unknown, ProviderStatus::Unknown)
+        let mut widget = OssSelectionWidget::new(ProviderStatus::Unknown)
             .expect("widget should initialize");
 
         assert_eq!(widget.selected_option, 0);

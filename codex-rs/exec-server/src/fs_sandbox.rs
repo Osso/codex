@@ -138,6 +138,7 @@ impl FileSystemSandboxRunner {
                     windows_sandbox_level: sandbox_context.windows_sandbox_level,
                     windows_sandbox_private_desktop: sandbox_context
                         .windows_sandbox_private_desktop,
+                    use_legacy_landlock: sandbox_context.use_legacy_landlock,
                 },
             })
             .map_err(|err| invalid_request(format!("failed to prepare fs sandbox: {err}")))

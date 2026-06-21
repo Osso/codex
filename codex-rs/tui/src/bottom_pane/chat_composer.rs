@@ -10713,7 +10713,7 @@ mod tests {
         composer.set_goal_command_enabled(/*enabled*/ true);
 
         composer.set_text_content("/goal edit".to_string(), Vec::new(), Vec::new());
-        assert!(matches!(composer.active_popup, ActivePopup::Command(_)));
+        assert!(matches!(composer.popups.active, ActivePopup::Command(_)));
         let (result, _needs_redraw) =
             composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 

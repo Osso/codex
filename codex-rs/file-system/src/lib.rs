@@ -67,6 +67,8 @@ pub struct FileSystemSandboxContext {
     pub windows_sandbox_level: WindowsSandboxLevel,
     #[serde(default)]
     pub windows_sandbox_private_desktop: bool,
+    #[serde(default)]
+    pub use_legacy_landlock: bool,
 }
 
 impl FileSystemSandboxContext {
@@ -112,6 +114,7 @@ impl FileSystemSandboxContext {
             workspace_roots: Vec::new(),
             windows_sandbox_level: WindowsSandboxLevel::Disabled,
             windows_sandbox_private_desktop: false,
+            use_legacy_landlock: false,
         }
     }
 

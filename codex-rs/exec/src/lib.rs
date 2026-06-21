@@ -416,6 +416,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         // the fully resolved reviewer is AutoReview.
         approval_policy: Some(AskForApproval::Never),
         approvals_reviewer: None,
+        permission_prompt_tool: None,
         sandbox_mode,
         permission_profile: None,
         default_permissions: None,

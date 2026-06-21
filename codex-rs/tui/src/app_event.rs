@@ -358,8 +358,25 @@ pub(crate) enum AppEvent {
         result: Result<AddCreditsNudgeEmailStatus, String>,
     },
 
+    /// Result of prefetching connectors.
+    ConnectorsLoaded {
+        result: Result<ConnectorsSnapshot, String>,
+        is_final: bool,
+    },
+
     /// Result of computing a `/diff` command.
     DiffResult(String),
+
+    /// Open the app link view in the bottom pane.
+    OpenAppLink {
+        app_id: String,
+        title: String,
+        description: Option<String>,
+        instructions: String,
+        url: String,
+        is_installed: bool,
+        is_enabled: bool,
+    },
 
     /// Open the provided URL in the user's browser.
     OpenUrlInBrowser {
@@ -404,7 +421,9 @@ pub(crate) enum AppEvent {
     },
 
     /// Refresh app connector state and mention bindings.
-    RefreshConnectors,
+    RefreshConnectors {
+        force_refetch: bool,
+    },
 
     /// Fetch app connector state from the app server after the widget accepts a refresh request.
     FetchConnectorsList {
@@ -587,7 +606,9 @@ pub(crate) enum AppEvent {
     },
 
     /// Advance the post-install plugin app-auth flow.
-    PluginInstallAuthAdvance,
+    PluginInstallAuthAdvance {
+        refresh_connectors: bool,
+    },
 
     /// Abandon the post-install plugin app-auth flow.
     PluginInstallAuthAbandon,
@@ -673,6 +694,9 @@ pub(crate) enum AppEvent {
 
     /// Update the current model slug in the running app and widget.
     UpdateModel(String),
+
+    /// Apply a user-selected collaboration mode mask.
+    UpdateCollaborationMode(codex_protocol::config_types::CollaborationModeMask),
 
     /// Update the current personality in the running app and widget.
     UpdatePersonality(Personality),
@@ -793,6 +817,9 @@ pub(crate) enum AppEvent {
 
     /// Select a named permission profile, optionally applying built-in mode settings too.
     SelectPermissionProfile(PermissionProfileSelection),
+
+    /// Update the current permission profile in the running app and widget.
+    UpdatePermissionProfile(codex_protocol::models::PermissionProfile),
 
     /// Update the current approvals reviewer in the running app and widget.
     UpdateApprovalsReviewer(ApprovalsReviewer),
@@ -999,6 +1026,33 @@ pub(crate) enum AppEvent {
         context: String,
         action: String,
     },
+
+    /// Open the feedback note entry overlay after the user selects a category.
+    OpenFeedbackNote {
+        category: FeedbackCategory,
+        include_logs: bool,
+    },
+
+    /// Open the upload consent popup for feedback after selecting a category.
+    OpenFeedbackConsent {
+        category: FeedbackCategory,
+    },
+
+    /// Submit feedback for the current thread via the app-server feedback RPC.
+    SubmitFeedback {
+        category: FeedbackCategory,
+        reason: Option<String>,
+        turn_id: Option<String>,
+        include_logs: bool,
+    },
+
+    /// Result of a feedback upload request initiated by the TUI.
+    FeedbackSubmitted {
+        origin_thread_id: Option<ThreadId>,
+        category: FeedbackCategory,
+        include_logs: bool,
+        result: Result<String, String>,
+    },
 }
 
 /// Named profile selection to apply after any required UI guardrails complete.
@@ -1024,4 +1078,13 @@ pub(crate) enum ExitMode {
     /// This skips `Op::Shutdown`, so any in-flight work may be dropped and
     /// cleanup that normally runs before `ShutdownComplete` can be missed.
     Immediate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FeedbackCategory {
+    BadResult,
+    GoodResult,
+    Bug,
+    SafetyCheck,
+    Other,
 }

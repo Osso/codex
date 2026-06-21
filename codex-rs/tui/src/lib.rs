@@ -7,9 +7,7 @@ use crate::legacy_core::check_execpolicy_for_warnings;
 use crate::legacy_core::config::Config;
 use crate::legacy_core::config::ConfigBuilder;
 use crate::legacy_core::config::ConfigOverrides;
-use crate::legacy_core::config::find_codex_home;
 use crate::legacy_core::config::load_config_as_toml_with_cli_and_loader_overrides;
-use crate::legacy_core::config::pop_string_cli_override;
 use crate::legacy_core::config::ConfigTomlLoadResult;
 use crate::legacy_core::config::load_config_toml_with_layer_stack;
 use crate::legacy_core::config::resolve_bootstrap_auth_keyring_backend_kind;
@@ -854,8 +852,7 @@ pub async fn run_main(
     loader_overrides: LoaderOverrides,
     explicit_remote_endpoint: Option<RemoteAppServerEndpoint>,
 ) -> std::io::Result<AppExitInfo> {
-    let remote_url = remote;
-    if remote_url.is_some() && cli.worktree.is_some() {
+    if explicit_remote_endpoint.is_some() && cli.worktree.is_some() {
         return Ok(AppExitInfo::fatal(
             "`--worktree` cannot be used with `--remote`.",
         ));
@@ -866,18 +863,7 @@ pub async fn run_main(
             codex_git_utils::create_or_reuse_codex_worktree(base_dir, &name)
                 .map_err(std::io::Error::other)?,
         );
-    if let (Some(websocket_url), Some(_)) = (remote_url.as_deref(), remote_auth_token.as_ref()) {
-        validate_remote_auth_token_transport(websocket_url).map_err(std::io::Error::other)?;
-    let app_server_target = remote_url
-        .clone()
-        .map(|websocket_url| AppServerTarget::Remote {
-            websocket_url,
-            auth_token: remote_auth_token.clone(),
-        })
-        .unwrap_or(AppServerTarget::Embedded);
-    let remote_cwd_override = cli
-        .cwd
-        .filter(|_| matches!(app_server_target, AppServerTarget::Remote { .. }));
+    }
     let strict_config = cli.strict_config;
     let (sandbox_mode, approval_policy) = if cli.dangerously_bypass_approvals_and_sandbox {
         (
@@ -991,10 +977,6 @@ pub async fn run_main(
     .await;
     let bootstrap_config_toml = &bootstrap_config.config_toml;
 
-    if let Err(err) = crate::legacy_core::personality_migration::maybe_migrate_personality(
-        &codex_home,
-        &config_toml,
-        /*state_db*/ None,
     let chatgpt_base_url = bootstrap_config_toml
         .chatgpt_base_url
         .clone()
@@ -1008,10 +990,7 @@ pub async fn run_main(
         resolve_bootstrap_auth_keyring_backend_kind(&bootstrap_config)?,
         chatgpt_base_url,
     )
-    .await
-    {
-        tracing::warn!(error = %err, "failed to run personality migration");
-    }
+    .await;
 
     let cwd_override = if app_server_target.uses_remote_workspace() {
         None
@@ -1093,7 +1072,6 @@ pub async fn run_main(
         ..Default::default()
     };
 
-    let mut config = load_config_or_exit(cli_kv_overrides.clone(), overrides.clone()).await;
     let mut config = load_config_or_exit(
         cli_kv_overrides.clone(),
         overrides.clone(),
@@ -1148,10 +1126,6 @@ pub async fn run_main(
             )
             .await
             {
-                Ok(
-                    crate::legacy_core::personality_migration::PersonalityMigrationStatus::Applied,
-                ) => {
-                    config = load_config_or_exit(cli_kv_overrides.clone(), overrides.clone()).await;
                 Ok(true) => {
                     config = load_config_or_exit(
                         cli_kv_overrides.clone(),
@@ -1258,18 +1232,6 @@ pub async fn run_main(
         (None, None)
     };
 
-    let file_layer = tracing_subscriber::fmt::layer()
-        .with_writer(non_blocking)
-        // `with_target(true)` is the default, but we previously disabled it for file output.
-        // Keep it enabled so we can selectively enable targets via `RUST_LOG=...` and then
-        // grep for a specific module/target while troubleshooting.
-        .with_target(true)
-        .with_ansi(false)
-        .with_span_events(
-            tracing_subscriber::fmt::format::FmtSpan::NEW
-                | tracing_subscriber::fmt::format::FmtSpan::CLOSE,
-        )
-        .with_filter(env_filter());
     let feedback = codex_feedback::CodexFeedback::new();
     let feedback_layer = feedback.logger_layer();
     let feedback_metadata_layer = feedback.metadata_layer();
@@ -1288,13 +1250,12 @@ pub async fn run_main(
         ensure_oss_provider_ready(provider_id, &config).await?;
     }
 
-    let log_db = state_db::get_state_db(&config).await.map(log_db::start);
+    let log_db = state_db.clone().map(log_db::start);
     let log_db_layer = log_db
         .clone()
         .map(|layer| layer.with_filter(Targets::new().with_default(Level::TRACE)));
 
     let _ = tracing_subscriber::registry()
-        .with(file_layer)
         .with(tui_file_layer)
         .with(feedback_layer)
         .with(feedback_metadata_layer)
@@ -1389,20 +1350,18 @@ async fn run_ratatui_app(
     // Initialize high-fidelity session event logging if enabled.
     session_log::maybe_init(&initial_config);
 
-    let mut app_server = Some(
-        match start_app_server(
-            &app_server_target,
-            arg0_paths.clone(),
-            initial_config.clone(),
-            cli_kv_overrides.clone(),
-            loader_overrides.clone(),
-            log_db.clone(),
-            state_db.clone(),
-            environment_manager.clone(),
     let app_server_session = match start_app_server(
+        &app_server_target,
+        arg0_paths.clone(),
+        initial_config.clone(),
+        cli_kv_overrides.clone(),
+        loader_overrides.clone(),
         strict_config,
         cloud_config_bundle.clone(),
         feedback.clone(),
+        log_db.clone(),
+        state_db.clone(),
+        environment_manager.clone(),
     )
     .await
     {
@@ -1412,6 +1371,7 @@ async fn run_ratatui_app(
             session_log::log_session_end();
             return Err(err);
         }
+    }
     .with_remote_cwd_override(remote_cwd_override.clone());
     if let Some(provider) = manually_selected_oss_provider.as_deref()
         && let Err(err) = config_update::write_config_batch(
@@ -1430,7 +1390,6 @@ async fn run_ratatui_app(
 
     let should_show_trust_screen_flag =
         !uses_remote_workspace && should_show_trust_screen(&initial_config);
-    #[cfg(target_os = "windows")]
     let mut trust_decision_was_made = false;
     let login_status = if initial_config.model_provider.requires_openai_auth {
         let Some(app_server) = app_server.as_mut() else {
@@ -1476,11 +1435,7 @@ async fn run_ratatui_app(
                 exit_reason: ExitReason::UserRequested,
             });
         }
-        trust_decision_was_made = onboarding_result.directory_trust_decision.is_some();
-        #[cfg(target_os = "windows")]
-        {
-            trust_decision_was_made = onboarding_result.directory_trust_persisted;
-        }
+        trust_decision_was_made = onboarding_result.directory_trust_persisted;
         // If this onboarding run included the login step, always refresh the cloud config bundle
         // and rebuild config. This avoids missing newly available cloud-managed policy due to login
         // status detection edge cases.
@@ -1714,7 +1669,6 @@ async fn run_ratatui_app(
             .await
         }
         resume_picker::SessionSelection::StartFresh if picker_cancelled_without_selection => {
-            load_config_or_exit(cli_kv_overrides.clone(), overrides.clone()).await
             load_config_or_exit(
                 cli_kv_overrides.clone(),
                 overrides.clone(),
@@ -1742,24 +1696,21 @@ async fn run_ratatui_app(
 
     set_default_client_residency_requirement(config.enforce_residency.value());
     let should_show_trust_screen = should_show_trust_screen(&config);
-    let should_prompt_windows_sandbox_nux_at_startup = cfg!(target_os = "windows")
-        && trust_decision_was_made
-        && crate::legacy_core::config::windows_sandbox_level_from_config(&config)
-            == WindowsSandboxLevel::Disabled;
     #[cfg(target_os = "windows")]
-    let windows_sandbox_level = crate::windows_sandbox::level_from_config(&config);
-    let required_elevated_sandbox_needs_setup = windows_sandbox_level
-        == WindowsSandboxLevel::Elevated
-        && config
-            .config_layer_stack
-            .requirements()
-            .windows_sandbox_mode
-            .source
-            .is_some()
-        && !crate::windows_sandbox::sandbox_setup_is_complete(config.codex_home.as_path());
-    let should_prompt_windows_sandbox_nux_at_startup = (trust_decision_was_made
-        && windows_sandbox_level == WindowsSandboxLevel::Disabled)
-        || required_elevated_sandbox_needs_setup;
+    let should_prompt_windows_sandbox_nux_at_startup = {
+        let windows_sandbox_level = crate::windows_sandbox::level_from_config(&config);
+        let required_elevated_sandbox_needs_setup = windows_sandbox_level
+            == WindowsSandboxLevel::Elevated
+            && config
+                .config_layer_stack
+                .requirements()
+                .windows_sandbox_mode
+                .source
+                .is_some()
+            && !crate::windows_sandbox::sandbox_setup_is_complete(config.codex_home.as_path());
+        (trust_decision_was_made && windows_sandbox_level == WindowsSandboxLevel::Disabled)
+            || required_elevated_sandbox_needs_setup
+    };
     #[cfg(not(target_os = "windows"))]
     let should_prompt_windows_sandbox_nux_at_startup = false;
 
@@ -1780,7 +1731,6 @@ async fn run_ratatui_app(
             arg0_paths,
             config.clone(),
             cli_kv_overrides.clone(),
-            loader_overrides,
             loader_overrides.clone(),
             strict_config,
             cloud_config_bundle.clone(),
@@ -1954,7 +1904,6 @@ async fn load_config_or_exit(
     cloud_config_bundle: CloudConfigBundleLoader,
     strict_config: bool,
 ) -> Config {
-    load_config_or_exit_with_fallback_cwd(cli_kv_overrides, overrides, /*fallback_cwd*/ None).await
     load_config_or_exit_with_fallback_cwd(
         cli_kv_overrides,
         overrides,
@@ -2095,8 +2044,8 @@ mod tests {
     fn build_turn_context(config: &Config, cwd: PathBuf) -> TurnContextItem {
         TurnContextItem {
             turn_id: None,
-            trace_id: None,
-            cwd,
+            cwd: AbsolutePathBuf::try_from(cwd).expect("cwd must be absolute"),
+            workspace_roots: None,
             current_date: None,
             timezone: None,
             approval_policy: ProtocolAskForApproval::Never,
@@ -2105,15 +2054,14 @@ mod tests {
             network: None,
             file_system_sandbox_policy: None,
             model: config.model.clone().unwrap_or_default(),
+            comp_hash: None,
             personality: None,
             collaboration_mode: None,
+            multi_agent_version: None,
+            multi_agent_mode: None,
             realtime_active: None,
             effort: None,
             summary: ReasoningSummaryConfig::Auto,
-            user_instructions: None,
-            developer_instructions: None,
-            final_output_json_schema: None,
-            truncation_policy: None,
         }
     }
 
@@ -3246,4 +3194,33 @@ trust_level = "untrusted"
         assert_eq!(cwd, sqlite_cwd);
         Ok(())
     }
+}
+
+/// Pop a string value from CLI `-c key=value` overrides by key.
+/// Returns `Ok(None)` if the key is absent.
+fn pop_string_cli_override(
+    cli_overrides: &mut Vec<(String, toml::Value)>,
+    key: &str,
+) -> std::io::Result<Option<String>> {
+    use std::io::ErrorKind;
+    let mut value = None;
+    let mut index = 0;
+    while index < cli_overrides.len() {
+        if cli_overrides[index].0 == key {
+            let (_, candidate) = cli_overrides.remove(index);
+            let candidate = match candidate {
+                toml::Value::String(s) => s,
+                other => {
+                    return Err(std::io::Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("`{key}` override must be a string, got {other}"),
+                    ));
+                }
+            };
+            value = Some(candidate);
+        } else {
+            index += 1;
+        }
+    }
+    Ok(value)
 }
