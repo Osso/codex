@@ -1026,33 +1026,6 @@ pub(crate) enum AppEvent {
         context: String,
         action: String,
     },
-
-    /// Open the feedback note entry overlay after the user selects a category.
-    OpenFeedbackNote {
-        category: FeedbackCategory,
-        include_logs: bool,
-    },
-
-    /// Open the upload consent popup for feedback after selecting a category.
-    OpenFeedbackConsent {
-        category: FeedbackCategory,
-    },
-
-    /// Submit feedback for the current thread via the app-server feedback RPC.
-    SubmitFeedback {
-        category: FeedbackCategory,
-        reason: Option<String>,
-        turn_id: Option<String>,
-        include_logs: bool,
-    },
-
-    /// Result of a feedback upload request initiated by the TUI.
-    FeedbackSubmitted {
-        origin_thread_id: Option<ThreadId>,
-        category: FeedbackCategory,
-        include_logs: bool,
-        result: Result<String, String>,
-    },
 }
 
 /// Named profile selection to apply after any required UI guardrails complete.
@@ -1080,11 +1053,3 @@ pub(crate) enum ExitMode {
     Immediate,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FeedbackCategory {
-    BadResult,
-    GoodResult,
-    Bug,
-    SafetyCheck,
-    Other,
-}

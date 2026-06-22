@@ -8,10 +8,6 @@ use crate::app_backtrack::BacktrackState;
 use crate::app_command::AppCommand;
 use crate::app_event::AppEvent;
 use crate::app_event::ExitMode;
-use crate::app_event::FeedbackCategory;
-use codex_app_server_protocol::FeedbackUploadParams;
-use codex_app_server_protocol::FeedbackUploadResponse;
-use crate::bottom_pane::FeedbackAudience;
 use crate::app_event::HistoryLookupResponse;
 use crate::app_event::PermissionProfileSelection;
 use crate::app_event::PluginLocation;
@@ -569,7 +565,6 @@ pub(crate) struct App {
     /// This is used after a confirmed thread rollback to ensure scrollback reflects the trimmed
     /// transcript cells.
     pub(crate) backtrack_render_pending: bool,
-    feedback_audience: FeedbackAudience,
     environment_manager: Arc<EnvironmentManager>,
     app_server_target: AppServerTarget,
     /// Set when the user confirms an update; propagated on exit.
@@ -773,7 +768,6 @@ impl App {
             status_line_invalid_items_warned: self.status_line_invalid_items_warned.clone(),
             terminal_title_invalid_items_warned: self.terminal_title_invalid_items_warned.clone(),
             session_telemetry: self.session_telemetry.clone(),
-            feedback: codex_feedback::CodexFeedback::new(),
         }
     }
 
@@ -845,7 +839,6 @@ impl App {
         }
         let model_catalog = Arc::new(ModelCatalog::new(available_models.clone()));
         let auth_mode = bootstrap.auth_mode;
-        let feedback_audience = bootstrap.feedback_audience;
         let has_chatgpt_account = bootstrap.has_chatgpt_account;
         let has_codex_backend_auth = matches!(auth_mode, Some(TelemetryAuthMode::Chatgpt));
         let requires_openai_auth = bootstrap.requires_openai_auth;
@@ -928,8 +921,7 @@ impl App {
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
                     session_telemetry: session_telemetry.clone(),
-                    feedback: codex_feedback::CodexFeedback::new(),
-                };
+                        };
                 let mut chat_widget = ChatWidget::new_with_app_event(init);
                 chat_widget.set_queue_submissions_until_session_configured(/*queue*/ true);
                 (chat_widget, None)
@@ -964,8 +956,7 @@ impl App {
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
                     session_telemetry: session_telemetry.clone(),
-                    feedback: codex_feedback::CodexFeedback::new(),
-                };
+                        };
                 (ChatWidget::new_with_app_event(init), Some(resumed))
             }
             SessionSelection::Fork(target_session) => {
@@ -1003,8 +994,7 @@ impl App {
                     terminal_title_invalid_items_warned: terminal_title_invalid_items_warned
                         .clone(),
                     session_telemetry: session_telemetry.clone(),
-                    feedback: codex_feedback::CodexFeedback::new(),
-                };
+                        };
                 (ChatWidget::new_with_app_event(init), Some(forked))
             }
         };
@@ -1053,7 +1043,6 @@ See the Codex keymap documentation for supported actions and examples."
             skill_load_warnings: SkillLoadWarningState::default(),
             backtrack: BacktrackState::default(),
             backtrack_render_pending: false,
-            feedback_audience,
             environment_manager,
             app_server_target,
             pending_update_action: None,

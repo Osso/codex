@@ -337,7 +337,7 @@ async fn enqueue_primary_thread_session_replays_turns_before_initial_prompt_subm
         status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
         terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
         session_telemetry: app.session_telemetry.clone(),
-        feedback: codex_feedback::CodexFeedback::new(),
+        
     });
 
     app.enqueue_primary_thread_session(
@@ -4213,7 +4213,7 @@ async fn make_test_app() -> App {
         pending_startup_thread_start: false,
         pending_plugin_enabled_writes: HashMap::new(),
         pending_hook_enabled_writes: HashMap::new(),
-        feedback_audience: FeedbackAudience::External,
+        
     }
 }
 
@@ -4277,7 +4277,7 @@ async fn make_test_app_with_channels() -> (
             pending_startup_thread_start: false,
             pending_plugin_enabled_writes: HashMap::new(),
             pending_hook_enabled_writes: HashMap::new(),
-            feedback_audience: FeedbackAudience::External,
+            
         },
         rx,
         op_rx,
@@ -5424,7 +5424,7 @@ async fn replace_chat_widget_reseeds_collab_agent_metadata_for_replay() {
         status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
         terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
         session_telemetry: app.session_telemetry.clone(),
-        feedback: codex_feedback::CodexFeedback::new(),
+        
     });
     app.replace_chat_widget(replacement);
 

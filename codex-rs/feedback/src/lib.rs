@@ -31,11 +31,6 @@ impl FeedbackSnapshot {
     pub fn upload_feedback(self, _options: FeedbackUploadOptions<'_>) -> Result<(), String> {
         Ok(())
     }
-
-    /// Diagnostics gathering was removed; always returns an empty set.
-    pub fn feedback_diagnostics(&self) -> FeedbackDiagnostics {
-        FeedbackDiagnostics::default()
-    }
 }
 
 pub struct FeedbackAttachmentPath {
@@ -48,34 +43,6 @@ pub struct FeedbackAttachmentPath {
 pub const DOCTOR_REPORT_ATTACHMENT_FILENAME: &str = "codex-doctor-report.json";
 pub const FEEDBACK_DIAGNOSTICS_ATTACHMENT_FILENAME: &str = "codex-connectivity-diagnostics.txt";
 pub const WINDOWS_SANDBOX_LOG_ATTACHMENT_FILENAME: &str = "windows-sandbox.log";
-
-/// One displayed diagnostic line group. Display-only; never emitted.
-#[derive(Clone, Debug)]
-pub struct FeedbackDiagnostic {
-    pub headline: String,
-    pub details: Vec<String>,
-}
-
-/// Collected diagnostics for the upload-consent view. Always empty in the fork
-/// (diagnostics gathering was removed); retained so the view compiles.
-#[derive(Clone, Debug, Default)]
-pub struct FeedbackDiagnostics {
-    diagnostics: Vec<FeedbackDiagnostic>,
-}
-
-impl FeedbackDiagnostics {
-    pub fn new(diagnostics: Vec<FeedbackDiagnostic>) -> Self {
-        Self { diagnostics }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.diagnostics.is_empty()
-    }
-
-    pub fn diagnostics(&self) -> &[FeedbackDiagnostic] {
-        &self.diagnostics
-    }
-}
 
 pub struct FeedbackUploadOptions<'a> {
     pub classification: &'a str,

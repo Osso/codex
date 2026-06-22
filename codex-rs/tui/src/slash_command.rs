@@ -77,7 +77,6 @@ pub enum SlashCommand {
     #[strum(serialize = "subagents")]
     MultiAgents,
     Collab,
-    Feedback,
     // Debugging commands.
     #[strum(serialize = "debug-m-drop")]
     MemoryDrop,
@@ -138,7 +137,6 @@ impl SlashCommand {
             }
             SlashCommand::Permissions => "choose what Codex is allowed to do",
             SlashCommand::Collab => "change collaboration mode",
-            SlashCommand::Feedback => "send logs to maintainers",
             SlashCommand::Keymap => "remap TUI shortcuts",
             SlashCommand::Vim => "toggle Vim mode for the composer",
             SlashCommand::ElevateSandbox => "set up elevated agent sandbox",
@@ -257,7 +255,6 @@ impl SlashCommand {
             SlashCommand::TestApproval => true,
             SlashCommand::Agent | SlashCommand::MultiAgents => true,
             SlashCommand::Collab => true,
-            SlashCommand::Feedback => false,
             SlashCommand::Permissions => true,
             SlashCommand::Theme | SlashCommand::Pets => false,
         }

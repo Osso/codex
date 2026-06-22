@@ -590,12 +590,6 @@ impl ChatWidget {
                     );
                 }
             }
-            SlashCommand::Feedback => {
-                self.app_event_tx.send(AppEvent::OpenFeedbackNote {
-                    category: crate::app_event::FeedbackCategory::Bug,
-                    include_logs: true,
-                });
-            }
             SlashCommand::TestApproval => {
                 use std::collections::HashMap;
 
@@ -1162,8 +1156,7 @@ impl ChatWidget {
             | SlashCommand::App
             | SlashCommand::Rename
             | SlashCommand::TestApproval => QueueDrain::Continue,
-            SlashCommand::Feedback
-            | SlashCommand::New
+            SlashCommand::New
             | SlashCommand::Archive
             | SlashCommand::Delete
             | SlashCommand::Clear
