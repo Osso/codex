@@ -273,6 +273,8 @@ mod tests {
         let handler = ExtensionToolAdapter::new(Arc::new(StubExtensionExecutor));
         let (session, turn) = crate::session::tests::make_session_and_context().await;
         let invocation = ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: session.into(),
             turn: turn.into(),
             cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -340,6 +342,8 @@ mod tests {
         };
         assert_eq!(raw_history_item.item, history_item);
         let invocation = ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session,
             turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -541,6 +545,8 @@ mod tests {
             "call-image",
         );
         let invocation = ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session,
             turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),

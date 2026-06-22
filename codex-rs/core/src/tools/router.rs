@@ -231,6 +231,8 @@ impl ToolRouter {
             call_id,
             tool_name,
             source,
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             payload,
         };
 

@@ -30,6 +30,8 @@ fn sample_patch() -> &'static str {
 async fn invocation_for_payload(payload: ToolPayload) -> ToolInvocation {
     let (session, turn) = make_session_and_context().await;
     ToolInvocation {
+        pre_tool_use_approved: false,
+        pre_tool_use_approval_required: false,
         session: session.into(),
         turn: turn.into(),
         cancellation_token: tokio_util::sync::CancellationToken::new(),

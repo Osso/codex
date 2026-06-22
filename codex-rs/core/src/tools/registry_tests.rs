@@ -458,6 +458,8 @@ fn test_invocation(
     tool_name: codex_tools::ToolName,
 ) -> ToolInvocation {
     ToolInvocation {
+        pre_tool_use_approved: false,
+        pre_tool_use_approval_required: false,
         session,
         turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),

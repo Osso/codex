@@ -515,9 +515,13 @@ impl ToolRegistry {
                 }
                 PreToolUseHookResult::Continue {
                     updated_input: Some(updated_input),
+                    approval_granted,
+                    approval_required,
                 } => match tool.with_updated_hook_input(invocation.clone(), updated_input) {
                     Ok(updated_invocation) => {
                         invocation = updated_invocation;
+                        invocation.pre_tool_use_approved = approval_granted;
+                        invocation.pre_tool_use_approval_required = approval_required;
                     }
                     Err(err) => {
                         dispatch_trace.record_failed(&err);
@@ -534,7 +538,12 @@ impl ToolRegistry {
                 },
                 PreToolUseHookResult::Continue {
                     updated_input: None,
-                } => {}
+                    approval_granted,
+                    approval_required,
+                } => {
+                    invocation.pre_tool_use_approved = approval_granted;
+                    invocation.pre_tool_use_approval_required = approval_required;
+                }
             }
         }
 

@@ -59,6 +59,10 @@ pub struct ToolInvocation {
     pub call_id: String,
     pub tool_name: ToolName,
     pub source: ToolCallSource,
+    /// PreToolUse hook granted approval for this call (`permissionDecision: allow`).
+    pub pre_tool_use_approved: bool,
+    /// PreToolUse hook requested approval for this call (`permissionDecision: ask`).
+    pub pre_tool_use_approval_required: bool,
     pub payload: ToolPayload,
 }
 

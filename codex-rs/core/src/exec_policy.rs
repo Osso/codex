@@ -370,6 +370,7 @@ impl ExecPolicyManager {
                 } else {
                     None
                 },
+                pre_approved: false,
             },
         }
     }

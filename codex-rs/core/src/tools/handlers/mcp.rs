@@ -344,6 +344,8 @@ mod tests {
             .expect("MCP tool spec should build");
         assert_eq!(
             handler.pre_tool_use_payload(&ToolInvocation {
+                pre_tool_use_approved: false,
+                pre_tool_use_approval_required: false,
                 session: session.into(),
                 turn: turn.into(),
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -376,6 +378,8 @@ mod tests {
 
         assert_eq!(
             handler.pre_tool_use_payload(&ToolInvocation {
+                pre_tool_use_approved: false,
+                pre_tool_use_approval_required: false,
                 session: session.into(),
                 turn: turn.into(),
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -404,6 +408,8 @@ mod tests {
         let invocation = handler
             .with_updated_hook_input(
                 ToolInvocation {
+                    pre_tool_use_approved: false,
+                    pre_tool_use_approval_required: false,
                     session: session.into(),
                     turn: turn.into(),
                     cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -451,6 +457,8 @@ mod tests {
         let handler = McpHandler::new(tool_info("filesystem", "filesystem", "read_file"))
             .expect("MCP tool spec should build");
         let invocation = ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: session.into(),
             turn: turn.into(),
             cancellation_token: tokio_util::sync::CancellationToken::new(),

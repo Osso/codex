@@ -166,6 +166,9 @@ pub(crate) enum ExecApprovalRequirement {
         /// Proposed execpolicy amendment to skip future approvals for similar commands
         /// Only applies if the command fails to run in sandbox and codex prompts the user to run outside the sandbox.
         proposed_execpolicy_amendment: Option<ExecPolicyAmendment>,
+        /// True when this Skip was granted by a PreToolUse hook pre-approval
+        /// (vs policy). Used to bypass guardian strict auto-review.
+        pre_approved: bool,
     },
     /// Approval required for this tool call.
     NeedsApproval {
@@ -233,7 +236,32 @@ pub(crate) fn default_exec_approval_requirement(
         ExecApprovalRequirement::Skip {
             bypass_sandbox: false,
             proposed_execpolicy_amendment: None,
+            pre_approved: false,
         }
+    }
+}
+
+/// Apply a PreToolUse hook's approval decision to the computed exec approval
+/// requirement: `allow` (approved) skips approval (pre_approved), `ask`
+/// (approval_required) forces approval; otherwise the requirement is unchanged.
+pub(crate) fn apply_pre_tool_use_approval(
+    requirement: ExecApprovalRequirement,
+    approved: bool,
+    approval_required: bool,
+) -> ExecApprovalRequirement {
+    if approved {
+        ExecApprovalRequirement::Skip {
+            bypass_sandbox: false,
+            proposed_execpolicy_amendment: None,
+            pre_approved: true,
+        }
+    } else if approval_required {
+        ExecApprovalRequirement::NeedsApproval {
+            reason: Some("PreToolUse hook requested approval".to_string()),
+            proposed_execpolicy_amendment: None,
+        }
+    } else {
+        requirement
     }
 }
 

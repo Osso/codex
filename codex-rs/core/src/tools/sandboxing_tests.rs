@@ -44,6 +44,7 @@ fn external_sandbox_skips_exec_approval_on_request() {
             &FileSystemSandboxPolicy::external_sandbox(),
         ),
         ExecApprovalRequirement::Skip {
+            pre_approved: false,
             bypass_sandbox: false,
             proposed_execpolicy_amendment: None,
         }
@@ -113,6 +114,7 @@ fn additional_permissions_allow_bypass_sandbox_first_attempt_when_execpolicy_ski
         sandbox_override_for_first_attempt(
             SandboxPermissions::WithAdditionalPermissions,
             &ExecApprovalRequirement::Skip {
+                pre_approved: false,
                 bypass_sandbox: true,
                 proposed_execpolicy_amendment: None,
             },
@@ -128,6 +130,7 @@ fn guardian_bypasses_sandbox_for_explicit_escalation_on_first_attempt() {
         sandbox_override_for_first_attempt(
             SandboxPermissions::RequireEscalated,
             &ExecApprovalRequirement::Skip {
+                pre_approved: false,
                 bypass_sandbox: false,
                 proposed_execpolicy_amendment: None,
             },
@@ -150,6 +153,7 @@ fn deny_read_blocks_explicit_escalation_and_policy_bypass() {
         sandbox_override_for_first_attempt(
             SandboxPermissions::RequireEscalated,
             &ExecApprovalRequirement::Skip {
+                pre_approved: false,
                 bypass_sandbox: false,
                 proposed_execpolicy_amendment: None,
             },
@@ -184,6 +188,7 @@ fn deny_read_blocks_explicit_escalation_and_policy_bypass() {
         sandbox_override_for_first_attempt(
             SandboxPermissions::WithAdditionalPermissions,
             &ExecApprovalRequirement::Skip {
+                pre_approved: false,
                 bypass_sandbox: true,
                 proposed_execpolicy_amendment: None,
             },
@@ -191,5 +196,56 @@ fn deny_read_blocks_explicit_escalation_and_policy_bypass() {
         ),
         SandboxOverride::NoOverride,
         "exec-policy allow rules would drop deny-read filesystem policy, so keep the first attempt sandboxed",
+    );
+}
+
+#[test]
+fn pre_tool_use_approval_skips_exec_approval_prompt() {
+    // PreToolUse hook `permissionDecision: allow` bypasses the approval prompt at execution.
+    let requirement = ExecApprovalRequirement::NeedsApproval {
+        reason: Some("requires approval".to_string()),
+        proposed_execpolicy_amendment: None,
+    };
+    assert_eq!(
+        apply_pre_tool_use_approval(requirement, /*approved*/ true, /*approval_required*/ false),
+        ExecApprovalRequirement::Skip {
+            bypass_sandbox: false,
+            proposed_execpolicy_amendment: None,
+            pre_approved: true,
+        }
+    );
+}
+
+#[test]
+fn missing_pre_tool_use_approval_preserves_exec_approval_prompt() {
+    // No hook decision leaves the computed requirement untouched.
+    let requirement = ExecApprovalRequirement::NeedsApproval {
+        reason: Some("requires approval".to_string()),
+        proposed_execpolicy_amendment: None,
+    };
+    assert_eq!(
+        apply_pre_tool_use_approval(
+            requirement.clone(),
+            /*approved*/ false,
+            /*approval_required*/ false
+        ),
+        requirement
+    );
+}
+
+#[test]
+fn pre_tool_use_ask_forces_exec_approval_prompt() {
+    // PreToolUse hook `permissionDecision: ask` forces an approval prompt even when policy would skip.
+    let requirement = ExecApprovalRequirement::Skip {
+        bypass_sandbox: false,
+        proposed_execpolicy_amendment: None,
+        pre_approved: false,
+    };
+    assert_eq!(
+        apply_pre_tool_use_approval(requirement, /*approved*/ false, /*approval_required*/ true),
+        ExecApprovalRequirement::NeedsApproval {
+            reason: Some("PreToolUse hook requested approval".to_string()),
+            proposed_execpolicy_amendment: None,
+        }
     );
 }

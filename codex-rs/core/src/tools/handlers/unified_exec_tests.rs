@@ -28,6 +28,8 @@ async fn invocation_for_payload(
 ) -> ToolInvocation {
     let (session, turn) = make_session_and_context().await;
     ToolInvocation {
+        pre_tool_use_approved: false,
+        pre_tool_use_approval_required: false,
         session: session.into(),
         turn: turn.into(),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -240,6 +242,8 @@ async fn exec_command_pre_tool_use_payload_uses_raw_command() {
 
     assert_eq!(
         handler.pre_tool_use_payload(&ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: session.into(),
             turn: turn.into(),
             cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -266,6 +270,8 @@ async fn exec_command_pre_tool_use_payload_skips_write_stdin() {
 
     assert_eq!(
         handler.pre_tool_use_payload(&ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: session.into(),
             turn: turn.into(),
             cancellation_token: tokio_util::sync::CancellationToken::new(),

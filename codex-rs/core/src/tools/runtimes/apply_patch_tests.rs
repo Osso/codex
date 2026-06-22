@@ -139,6 +139,7 @@ async fn approval_keys_include_environment_id() {
         file_paths: vec![path_uri.clone()],
         changes: HashMap::new(),
         exec_approval_requirement: ExecApprovalRequirement::Skip {
+            pre_approved: false,
             bypass_sandbox: false,
             proposed_execpolicy_amendment: None,
         },
@@ -174,6 +175,7 @@ async fn sandbox_cwd_uses_patch_action_cwd() {
         file_paths: vec![PathUri::from_abs_path(&path)],
         changes: HashMap::new(),
         exec_approval_requirement: ExecApprovalRequirement::Skip {
+            pre_approved: false,
             bypass_sandbox: false,
             proposed_execpolicy_amendment: None,
         },
@@ -205,6 +207,7 @@ async fn file_system_sandbox_context_uses_active_attempt() {
         file_paths: vec![PathUri::from_abs_path(&path)],
         changes: HashMap::new(),
         exec_approval_requirement: ExecApprovalRequirement::Skip {
+            pre_approved: false,
             bypass_sandbox: false,
             proposed_execpolicy_amendment: None,
         },
@@ -275,6 +278,7 @@ async fn no_sandbox_attempt_has_no_file_system_context() {
         file_paths: vec![PathUri::from_abs_path(&path)],
         changes: HashMap::new(),
         exec_approval_requirement: ExecApprovalRequirement::Skip {
+            pre_approved: false,
             bypass_sandbox: false,
             proposed_execpolicy_amendment: None,
         },

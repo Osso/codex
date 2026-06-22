@@ -5789,6 +5789,8 @@ async fn request_permissions_tool_resolves_relative_paths_against_selected_envir
         async move {
             handler
                 .handle(ToolInvocation {
+                    pre_tool_use_approved: false,
+                    pre_tool_use_approval_required: false,
                     session,
                     turn: turn_context,
                     cancellation_token: CancellationToken::new(),
@@ -5863,6 +5865,8 @@ async fn request_permissions_tool_rejects_unknown_environment_id() {
     let (session, turn_context) = make_session_and_context().await;
     let result = RequestPermissionsHandler
         .handle(ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: Arc::new(session),
             turn: Arc::new(turn_context),
             cancellation_token: CancellationToken::new(),
@@ -10030,6 +10034,8 @@ async fn rejects_escalated_permissions_when_policy_not_on_request() {
     let workdir = Some(turn_context.cwd.to_string_lossy().to_string());
     let resp = handler
         .handle(ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: Arc::clone(&session),
             turn: Arc::clone(&turn_context),
             cancellation_token: CancellationToken::new(),
@@ -10183,6 +10189,8 @@ async fn unified_exec_rejects_escalated_permissions_when_policy_not_on_request()
     let handler = ExecCommandHandler::default();
     let resp = handler
         .handle(ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: Arc::clone(&session),
             turn: Arc::clone(&turn_context),
             cancellation_token: CancellationToken::new(),

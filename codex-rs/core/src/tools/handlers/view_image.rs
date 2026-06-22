@@ -344,6 +344,8 @@ mod tests {
 
         let result = ViewImageHandler::default()
             .handle(ToolInvocation {
+                pre_tool_use_approved: false,
+                pre_tool_use_approval_required: false,
                 session: Arc::new(session),
                 turn: Arc::new(turn),
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -372,6 +374,8 @@ mod tests {
 
         let result = ViewImageHandler::default()
             .handle(ToolInvocation {
+                pre_tool_use_approved: false,
+                pre_tool_use_approval_required: false,
                 session: Arc::new(session),
                 turn: Arc::new(turn),
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -407,6 +411,8 @@ mod tests {
 
         let result = ViewImageHandler::default()
             .handle(ToolInvocation {
+                pre_tool_use_approved: false,
+                pre_tool_use_approval_required: false,
                 session: Arc::new(session),
                 turn: Arc::new(turn),
                 cancellation_token: tokio_util::sync::CancellationToken::new(),

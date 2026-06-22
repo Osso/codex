@@ -190,6 +190,8 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
         "call-unified-denied".to_string(),
     );
     let request = ExecCommandRequest {
+        pre_tool_use_approved: false,
+        pre_tool_use_approval_required: false,
         command: vec![
             "sh".to_string(),
             "-lc".to_string(),

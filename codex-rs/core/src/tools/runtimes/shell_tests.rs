@@ -29,6 +29,7 @@ async fn approval_key_includes_environment_id() {
         additional_permissions_preapproved: false,
         justification: None,
         exec_approval_requirement: ExecApprovalRequirement::Skip {
+            pre_approved: false,
             bypass_sandbox: false,
             proposed_execpolicy_amendment: None,
         },

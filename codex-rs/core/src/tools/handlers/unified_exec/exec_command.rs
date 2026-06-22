@@ -112,6 +112,8 @@ impl ExecCommandHandler {
             turn,
             tracker,
             call_id,
+            pre_tool_use_approved,
+            pre_tool_use_approval_required,
             payload,
             ..
         } = invocation;
@@ -356,6 +358,8 @@ impl ExecCommandHandler {
                     additional_permissions: normalized_additional_permissions,
                     additional_permissions_preapproved: effective_additional_permissions
                         .permissions_preapproved,
+                    pre_tool_use_approved,
+                    pre_tool_use_approval_required,
                     justification,
                     prefix_rule,
                 },

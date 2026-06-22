@@ -331,6 +331,8 @@ async fn guardian_allows_shell_command_additional_permissions_requests_past_poli
     let workdir = Some(turn_context.cwd.to_string_lossy().to_string());
     let resp = handler
         .handle(ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: Arc::clone(&session),
             turn: Arc::clone(&turn_context),
             cancellation_token: CancellationToken::new(),
@@ -435,6 +437,8 @@ async fn strict_auto_review_turn_grant_forces_guardian_for_shell_command_policy_
     let workdir = Some(turn_context.cwd.to_string_lossy().to_string());
     let resp = handler
         .handle(ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: Arc::clone(&session),
             turn: Arc::clone(&turn_context),
             cancellation_token: CancellationToken::new(),
@@ -482,6 +486,8 @@ async fn guardian_allows_unified_exec_additional_permissions_requests_past_polic
     let handler = ExecCommandHandler::default();
     let resp = handler
         .handle(ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: Arc::clone(&session),
             turn: Arc::clone(&turn_context),
             cancellation_token: CancellationToken::new(),
@@ -608,6 +614,8 @@ async fn shell_command_allows_sticky_turn_permissions_without_inline_request_per
     let workdir = Some(turn_context.cwd.to_string_lossy().to_string());
     let resp = handler
         .handle(ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: Arc::clone(&session),
             turn: Arc::clone(&turn_context),
             cancellation_token: CancellationToken::new(),

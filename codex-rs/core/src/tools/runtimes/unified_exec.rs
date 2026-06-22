@@ -519,6 +519,7 @@ mod tests {
         let mut request = test_request(
             SandboxPermissions::UseDefault,
             ExecApprovalRequirement::Skip {
+                pre_approved: false,
                 bypass_sandbox: false,
                 proposed_execpolicy_amendment: None,
             },
@@ -560,6 +561,7 @@ mod tests {
             additional_permissions_preapproved: false,
             justification: None,
             exec_approval_requirement: ExecApprovalRequirement::Skip {
+                pre_approved: false,
                 bypass_sandbox: false,
                 proposed_execpolicy_amendment: None,
             },
@@ -621,6 +623,7 @@ mod tests {
         let request = test_request(
             SandboxPermissions::UseDefault,
             ExecApprovalRequirement::Skip {
+                pre_approved: false,
                 bypass_sandbox: true,
                 proposed_execpolicy_amendment: None,
             },
@@ -630,6 +633,7 @@ mod tests {
         assert_eq!(
             runtime.exec_approval_requirement(&request),
             Some(ExecApprovalRequirement::Skip {
+                pre_approved: false,
                 bypass_sandbox: true,
                 proposed_execpolicy_amendment: None,
             }),

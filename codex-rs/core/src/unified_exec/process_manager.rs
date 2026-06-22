@@ -1079,6 +1079,11 @@ impl UnifiedExecProcessManager {
                 prefix_rule: request.prefix_rule.clone(),
             })
             .await;
+        let exec_approval_requirement = crate::tools::sandboxing::apply_pre_tool_use_approval(
+            exec_approval_requirement,
+            request.pre_tool_use_approved,
+            request.pre_tool_use_approval_required,
+        );
         let req = UnifiedExecToolRequest {
             command: request.command.clone(),
             shell_type: request.shell_type,

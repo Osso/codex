@@ -73,6 +73,8 @@ fn invocation(
     payload: ToolPayload,
 ) -> ToolInvocation {
     ToolInvocation {
+        pre_tool_use_approved: false,
+        pre_tool_use_approval_required: false,
         session,
         turn,
         cancellation_token: CancellationToken::new(),

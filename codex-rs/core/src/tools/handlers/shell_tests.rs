@@ -200,6 +200,8 @@ async fn shell_command_pre_tool_use_payload_uses_raw_command() {
 
     assert_eq!(
         handler.pre_tool_use_payload(&ToolInvocation {
+            pre_tool_use_approved: false,
+            pre_tool_use_approval_required: false,
             session: session.into(),
             turn: turn.into(),
             cancellation_token: tokio_util::sync::CancellationToken::new(),
@@ -229,6 +231,8 @@ async fn build_post_tool_use_payload_uses_tool_output_wire_value() {
     let handler = ShellCommandHandler::from(codex_tools::ShellCommandBackendConfig::Classic);
     let (session, turn) = make_session_and_context().await;
     let invocation = ToolInvocation {
+        pre_tool_use_approved: false,
+        pre_tool_use_approval_required: false,
         session: session.into(),
         turn: turn.into(),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
