@@ -1,3 +1,5 @@
+use super::turn::apply_user_prompt_hook_updated_input;
+use super::turn::prepend_user_text_input;
 use super::turn_context::TurnEnvironment;
 use super::*;
 use crate::codex_thread::TryStartTurnIfIdleRejectionReason;
@@ -10313,4 +10315,92 @@ async fn session_start_hooks_require_project_trust_without_config_toml() -> std:
     }
 
     Ok(())
+}
+
+#[test]
+fn user_prompt_hook_additional_context_is_prepended_to_input() {
+    let mut input = vec![UserInput::Text {
+        text: "fix the failing test".to_string(),
+        text_elements: Vec::new(),
+    }];
+
+    apply_user_prompt_hook_updated_input(
+        &mut input,
+        &json!({
+            "additional_context": "Relevant memories:\n- Prefer repo-owned helpers"
+        }),
+    );
+
+    assert_eq!(
+        input,
+        vec![
+            UserInput::Text {
+                text: "Relevant memories:\n- Prefer repo-owned helpers\r\n\r\n".to_string(),
+                text_elements: Vec::new(),
+            },
+            UserInput::Text {
+                text: "fix the failing test".to_string(),
+                text_elements: Vec::new(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn prepend_user_text_input_adds_context_before_existing_items() {
+    let mut input = vec![UserInput::Text {
+        text: "continue implementation".to_string(),
+        text_elements: Vec::new(),
+    }];
+
+    prepend_user_text_input(&mut input, "Review PLAN.md before responding.".to_string());
+
+    assert_eq!(
+        input,
+        vec![
+            UserInput::Text {
+                text: "Review PLAN.md before responding.\r\n\r\n".to_string(),
+                text_elements: Vec::new(),
+            },
+            UserInput::Text {
+                text: "continue implementation".to_string(),
+                text_elements: Vec::new(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn prepend_user_text_input_separates_multiple_prepended_context_blocks() {
+    let mut input = vec![UserInput::Text {
+        text: "run tests".to_string(),
+        text_elements: Vec::new(),
+    }];
+
+    prepend_user_text_input(
+        &mut input,
+        "Graph context:\n- deploy bot maintained_by user".to_string(),
+    );
+    prepend_user_text_input(
+        &mut input,
+        "```sh\nclaude-plan-hook --fast\n```".to_string(),
+    );
+
+    assert_eq!(
+        input,
+        vec![
+            UserInput::Text {
+                text: "```sh\nclaude-plan-hook --fast\n```\r\n\r\n".to_string(),
+                text_elements: Vec::new(),
+            },
+            UserInput::Text {
+                text: "Graph context:\n- deploy bot maintained_by user\r\n\r\n".to_string(),
+                text_elements: Vec::new(),
+            },
+            UserInput::Text {
+                text: "run tests".to_string(),
+                text_elements: Vec::new(),
+            },
+        ]
+    );
 }

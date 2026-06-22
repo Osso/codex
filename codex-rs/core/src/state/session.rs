@@ -38,6 +38,8 @@ pub(crate) struct SessionState {
     auto_compact_window: AutoCompactWindow,
     /// Startup prewarmed session prepared during session initialization.
     pub(crate) startup_prewarm: Option<SessionStartupPrewarmHandle>,
+    /// Additional context emitted by a Stop hook, prepended to the next turn's user input.
+    pending_stop_hook_additional_context: Option<String>,
     pub(crate) current_time_reminder: CurrentTimeReminderState,
     pub(crate) active_connector_selection: HashSet<String>,
     pub(crate) pending_session_start_sources: VecDeque<codex_hooks::SessionStartSource>,
@@ -59,6 +61,7 @@ impl SessionState {
             previous_turn_settings: None,
             auto_compact_window: AutoCompactWindow::new(),
             startup_prewarm: None,
+            pending_stop_hook_additional_context: None,
             current_time_reminder: CurrentTimeReminderState::default(),
             active_connector_selection: HashSet::new(),
             pending_session_start_sources: VecDeque::new(),
@@ -232,6 +235,17 @@ impl SessionState {
 
     pub(crate) fn take_session_startup_prewarm(&mut self) -> Option<SessionStartupPrewarmHandle> {
         self.startup_prewarm.take()
+    }
+
+    pub(crate) fn set_pending_stop_hook_additional_context(
+        &mut self,
+        additional_context: Option<String>,
+    ) {
+        self.pending_stop_hook_additional_context = additional_context;
+    }
+
+    pub(crate) fn take_pending_stop_hook_additional_context(&mut self) -> Option<String> {
+        self.pending_stop_hook_additional_context.take()
     }
 
     // Adds connector IDs to the active set and returns the merged selection.

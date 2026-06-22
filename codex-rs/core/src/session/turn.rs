@@ -141,7 +141,7 @@ pub(crate) async fn run_turn(
     sess: Arc<Session>,
     turn_context: Arc<TurnContext>,
     turn_extension_data: Arc<codex_extension_api::ExtensionData>,
-    input: Vec<TurnInput>,
+    mut input: Vec<TurnInput>,
     prewarmed_client_session: Option<ModelClientSession>,
     cancellation_token: CancellationToken,
 ) -> Option<String> {
@@ -161,6 +161,31 @@ pub(crate) async fn run_turn(
 
     sess.record_context_updates_and_set_reference_context_item(turn_context.as_ref())
         .await;
+
+    // A Stop hook from the previous turn may have queued additional context to
+    // prepend to this turn's user input before the model sees it.
+    let pending_stop_hook_additional_context = {
+        let mut state = sess.state.lock().await;
+        state.take_pending_stop_hook_additional_context()
+    };
+    if let Some(additional_context) = pending_stop_hook_additional_context {
+        match input.iter_mut().find_map(|item| match item {
+            TurnInput::UserInput { content, .. } => Some(content),
+            _ => None,
+        }) {
+            Some(content) => prepend_user_text_input(content, additional_context),
+            None => input.insert(
+                0,
+                TurnInput::UserInput {
+                    content: vec![UserInput::Text {
+                        text: additional_context,
+                        text_elements: Vec::new(),
+                    }],
+                    client_id: None,
+                },
+            ),
+        }
+    }
 
     let (injection_items, explicitly_enabled_connectors) =
         build_skills_and_plugins(&sess, turn_context.as_ref(), &input, &cancellation_token).await?;
@@ -354,6 +379,12 @@ pub(crate) async fn run_turn(
                         last_agent_message.clone(),
                     )
                     .await;
+                    if stop_outcome.additional_context.is_some() {
+                        let mut state = sess.state.lock().await;
+                        state.set_pending_stop_hook_additional_context(
+                            stop_outcome.additional_context.clone(),
+                        );
+                    }
                     if stop_outcome.should_block {
                         if let Some(hook_prompt_message) =
                             build_hook_prompt_message(&stop_outcome.continuation_fragments)
@@ -2326,6 +2357,54 @@ pub(crate) fn get_last_assistant_message_from_turn(responses: &[ResponseItem]) -
         }
     }
     None
+}
+
+/// Applies a UserPromptSubmit hook's `updatedInput` to the pending user input,
+/// supporting either a full replacement input list, a single replacement item,
+/// or a plain `additional_context` string that is prepended.
+#[cfg(test)]
+pub(crate) fn apply_user_prompt_hook_updated_input(
+    input: &mut Vec<UserInput>,
+    updated: &serde_json::Value,
+) {
+    if let Ok(updated_input) = serde_json::from_value::<Vec<UserInput>>(updated.clone()) {
+        *input = updated_input;
+        return;
+    }
+
+    if let Ok(updated_input) = serde_json::from_value::<UserInput>(updated.clone()) {
+        match updated_input {
+            UserInput::Text { text, .. } => prepend_user_text_input(input, text),
+            _ => *input = vec![updated_input],
+        }
+        return;
+    }
+
+    let additional_context = updated
+        .get("additional_context")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| updated.as_str());
+    if let Some(additional_context) = additional_context {
+        prepend_user_text_input(input, additional_context.to_string());
+    }
+}
+
+/// Prepends `text` as a new text item at the front of the user input, inserting
+/// a blank-line separator when it would butt up against an existing text item.
+pub(crate) fn prepend_user_text_input(input: &mut Vec<UserInput>, text: String) {
+    let text = match input.first() {
+        Some(UserInput::Text { .. }) if !text.ends_with(char::is_whitespace) => {
+            format!("{text}\r\n\r\n")
+        }
+        _ => text,
+    };
+    input.insert(
+        0,
+        UserInput::Text {
+            text,
+            text_elements: Vec::new(),
+        },
+    );
 }
 
 #[cfg(test)]
