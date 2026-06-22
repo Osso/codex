@@ -21,7 +21,7 @@ message, list, wait on, and close child agents. Source lives in
       a summary of changed senders.
 - [x] `list_agents` — enumerate live agents with status + last task
       message; supports relative-path-prefix filtering.
-- [x] `close_agent` — terminate a child by task-name target.
+- [x] `interrupt_agent` — interrupt a child by task-name target (v2; upstream renamed from `close_agent`).
 
 ### Spawn semantics
 
@@ -84,13 +84,13 @@ message, list, wait on, and close child agents. Source lives in
 - `codex-rs/tools/src/agent_tool.rs` — tool spec constructors:
   `create_spawn_agent_tool_v2`, `create_send_message_tool`,
   `create_followup_task_tool`, `create_wait_agent_tool_v2`,
-  `create_list_agents_tool`, `create_close_agent_tool_v2`.
+  `create_list_agents_tool`, `create_interrupt_agent_tool_v2`.
 - `codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs` — spawn handler, fork-mode validation, child-config build.
 - `codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs` — direct mailbox messages.
 - `codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs` — interrupt-aware task delivery.
 - `codex-rs/core/src/tools/handlers/multi_agents_v2/wait.rs` — mailbox wait + summary.
 - `codex-rs/core/src/tools/handlers/multi_agents_v2/list_agents.rs` — agent enumeration + filter.
-- `codex-rs/core/src/tools/handlers/multi_agents_v2/close_agent.rs` — close-by-task-name.
+- `codex-rs/core/src/tools/handlers/multi_agents_v2/interrupt_agent.rs` — interrupt-by-task-name.
 - `codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs` — shared message-tool plumbing.
 - `codex-rs/core/src/tools/handlers/multi_agents_common.rs` — shared helpers (`build_agent_spawn_config`, `build_agent_resume_config`, `build_wait_agent_statuses`, `parse_collab_input`, error mapping).
 - `codex-rs/core/src/agent/control.rs` — `AgentControl::list_agents`, `spawn_forked_thread`, mailbox routing.
