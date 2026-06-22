@@ -5,6 +5,7 @@ use codex_protocol::protocol::ThreadMemoryMode;
 use codex_rollout::RolloutConfig;
 use codex_rollout::RolloutRecorder;
 use codex_rollout::RolloutRecorderParams;
+use codex_rollout::builder_from_items;
 use codex_rollout::persisted_rollout_items;
 use tracing::warn;
 
@@ -32,8 +33,8 @@ pub(super) async fn resume_thread(
     params: ResumeThreadParams,
 ) -> ThreadStoreResult<()> {
     store.ensure_live_recorder_absent(params.thread_id).await?;
-    let rollout_path = match (params.rollout_path, params.history) {
-        (Some(rollout_path), _history) => rollout_path,
+    let (rollout_path, history) = match (params.rollout_path, params.history) {
+        (Some(rollout_path), history) => (rollout_path, history),
         (None, history) => {
             let thread = super::read_thread::read_thread(
                 store,
@@ -45,13 +46,21 @@ pub(super) async fn resume_thread(
             )
             .await?;
 
-            thread
-                .rollout_path
-                .ok_or_else(|| ThreadStoreError::Internal {
-                    message: format!("thread {} does not have a rollout path", params.thread_id),
-                })?
+            let rollout_path =
+                thread
+                    .rollout_path
+                    .ok_or_else(|| ThreadStoreError::Internal {
+                        message: format!(
+                            "thread {} does not have a rollout path",
+                            params.thread_id
+                        ),
+                    })?;
+            (rollout_path, history)
         }
     };
+    let state_builder = history
+        .as_deref()
+        .and_then(|items| builder_from_items(items, rollout_path.as_path()));
     let cwd = params
         .metadata
         .cwd
@@ -66,11 +75,17 @@ pub(super) async fn resume_thread(
         model_provider_id: params.metadata.model_provider.clone(),
         generate_memories: matches!(params.metadata.memory_mode, ThreadMemoryMode::Enabled),
     };
-    let recorder = RolloutRecorder::new(&config, RolloutRecorderParams::resume(rollout_path))
-        .await
-        .map_err(|err| ThreadStoreError::Internal {
-            message: format!("failed to resume local thread recorder: {err}"),
-        })?;
+    let state_db_ctx = store.state_db().await;
+    let recorder = RolloutRecorder::new(
+        &config,
+        RolloutRecorderParams::resume(rollout_path),
+        state_db_ctx,
+        state_builder,
+    )
+    .await
+    .map_err(|err| ThreadStoreError::Internal {
+        message: format!("failed to resume local thread recorder: {err}"),
+    })?;
     store.insert_live_recorder(params.thread_id, recorder).await
 }
 

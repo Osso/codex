@@ -61,6 +61,11 @@ use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadSource;
 use codex_state::StateRuntime;
+use codex_state::ThreadMetadataBuilder;
+use std::time::Duration;
+use std::time::Instant;
+use chrono::DateTime;
+use chrono::Utc;
 use codex_utils_path as path_utils;
 
 /// Writes canonical session rollout items to JSONL.
@@ -693,6 +698,8 @@ impl RolloutRecorder {
     pub async fn new(
         config: &impl RolloutConfigView,
         params: RolloutRecorderParams,
+        state_db_ctx: Option<StateDbHandle>,
+        state_builder: Option<ThreadMetadataBuilder>,
     ) -> std::io::Result<Self> {
         let (file, deferred_log_file_info, rollout_path, meta) = match params {
             RolloutRecorderParams::Create {
@@ -773,6 +780,9 @@ impl RolloutRecorder {
         let writer_task = Arc::new(RolloutWriterTask::new());
         let writer_task_for_spawn = Arc::clone(&writer_task);
         let rollout_path_for_spawn = rollout_path.clone();
+        let default_provider = config.model_provider_id().to_string();
+        let generate_memories = config.generate_memories();
+        let state_db_ctx_for_spawn = state_db_ctx.clone();
         let handle = tokio::task::spawn(async move {
             let result = rollout_writer(
                 file,
@@ -781,6 +791,10 @@ impl RolloutRecorder {
                 meta,
                 cwd,
                 rollout_path_for_spawn.clone(),
+                state_db_ctx_for_spawn,
+                state_builder,
+                default_provider,
+                generate_memories,
             )
             .await;
             if let Err(err) = result {
@@ -1463,17 +1477,48 @@ struct RolloutWriterState {
     meta: Option<SessionMeta>,
     cwd: PathBuf,
     rollout_path: PathBuf,
+    state_db_ctx: Option<StateDbHandle>,
+    state_builder: Option<ThreadMetadataBuilder>,
+    default_provider: String,
+    generate_memories: bool,
+    thread_updated_at_touch: ThreadUpdatedAtTouch,
     last_logged_error: Option<String>,
 }
 
+#[cfg(not(test))]
+const THREAD_UPDATED_AT_TOUCH_INTERVAL: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const THREAD_UPDATED_AT_TOUCH_INTERVAL: Duration = Duration::from_millis(50);
+
+#[derive(Default)]
+struct ThreadUpdatedAtTouch {
+    last_persisted_at: Option<Instant>,
+    pending_touch: Option<(ThreadId, DateTime<Utc>)>,
+}
+
+impl ThreadUpdatedAtTouch {
+    fn mark_persisted(&mut self, now: Instant) {
+        self.last_persisted_at = Some(now);
+        self.pending_touch = None;
+    }
+}
+
 impl RolloutWriterState {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         file: Option<tokio::fs::File>,
         deferred_log_file_info: Option<LogFileInfo>,
         meta: Option<SessionMeta>,
         cwd: PathBuf,
         rollout_path: PathBuf,
+        state_db_ctx: Option<StateDbHandle>,
+        mut state_builder: Option<ThreadMetadataBuilder>,
+        default_provider: String,
+        generate_memories: bool,
     ) -> Self {
+        if let Some(builder) = state_builder.as_mut() {
+            builder.rollout_path = rollout_path.clone();
+        }
         Self {
             writer: file.map(|file| JsonlWriter { file }),
             deferred_log_file_info,
@@ -1481,6 +1526,11 @@ impl RolloutWriterState {
             meta,
             cwd,
             rollout_path,
+            state_db_ctx,
+            state_builder,
+            default_provider,
+            generate_memories,
+            thread_updated_at_touch: ThreadUpdatedAtTouch::default(),
             last_logged_error: None,
         }
     }
@@ -1584,7 +1634,18 @@ impl RolloutWriterState {
         let Some(session_meta) = self.meta.as_ref().cloned() else {
             return Ok(());
         };
-        write_session_meta(self.writer.as_mut(), session_meta, &self.cwd).await?;
+        write_session_meta(
+            self.writer.as_mut(),
+            session_meta,
+            &self.cwd,
+            &self.rollout_path,
+            self.state_db_ctx.as_deref(),
+            &mut self.state_builder,
+            self.default_provider.as_str(),
+            self.generate_memories,
+            &mut self.thread_updated_at_touch,
+        )
+        .await?;
         self.meta = None;
         Ok(())
     }
@@ -1617,13 +1678,25 @@ impl RolloutWriterState {
         }
 
         if written_count > 0 {
-            self.pending_items.drain(..written_count);
+            let written_items: Vec<RolloutItem> =
+                self.pending_items.drain(..written_count).collect();
+            sync_thread_state_after_write(
+                self.state_db_ctx.as_deref(),
+                &self.rollout_path,
+                self.state_builder.as_ref(),
+                written_items.as_slice(),
+                self.default_provider.as_str(),
+                /*new_thread_memory_mode*/ None,
+                &mut self.thread_updated_at_touch,
+            )
+            .await;
         }
 
         write_result
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn rollout_writer(
     file: Option<tokio::fs::File>,
     deferred_log_file_info: Option<LogFileInfo>,
@@ -1631,8 +1704,22 @@ async fn rollout_writer(
     meta: Option<SessionMeta>,
     cwd: PathBuf,
     rollout_path: PathBuf,
+    state_db_ctx: Option<StateDbHandle>,
+    state_builder: Option<ThreadMetadataBuilder>,
+    default_provider: String,
+    generate_memories: bool,
 ) -> std::io::Result<()> {
-    let mut state = RolloutWriterState::new(file, deferred_log_file_info, meta, cwd, rollout_path);
+    let mut state = RolloutWriterState::new(
+        file,
+        deferred_log_file_info,
+        meta,
+        cwd,
+        rollout_path,
+        state_db_ctx,
+        state_builder,
+        default_provider,
+        generate_memories,
+    );
 
     // Process rollout commands
     while let Some(cmd) = rx.recv().await {
@@ -1662,10 +1749,17 @@ async fn rollout_writer(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn write_session_meta(
     mut writer: Option<&mut JsonlWriter>,
     session_meta: SessionMeta,
     cwd: &Path,
+    rollout_path: &Path,
+    state_db_ctx: Option<&StateRuntime>,
+    state_builder: &mut Option<ThreadMetadataBuilder>,
+    default_provider: &str,
+    generate_memories: bool,
+    thread_updated_at_touch: &mut ThreadUpdatedAtTouch,
 ) -> std::io::Result<()> {
     let git_info = if get_git_repo_root(cwd).is_some() {
         collect_git_info(cwd).await.map(|info| ProtocolGitInfo {
@@ -1680,12 +1774,89 @@ async fn write_session_meta(
         meta: session_meta,
         git: git_info,
     };
+    if state_db_ctx.is_some() {
+        *state_builder = metadata::builder_from_session_meta(&session_meta_line, rollout_path);
+    }
 
     let rollout_item = RolloutItem::SessionMeta(session_meta_line);
     if let Some(writer) = writer.as_mut() {
         writer.write_rollout_item(&rollout_item).await?;
     }
+    sync_thread_state_after_write(
+        state_db_ctx,
+        rollout_path,
+        state_builder.as_ref(),
+        std::slice::from_ref(&rollout_item),
+        default_provider,
+        (!generate_memories).then_some("disabled"),
+        thread_updated_at_touch,
+    )
+    .await;
     Ok(())
+}
+
+async fn sync_thread_state_after_write(
+    state_db_ctx: Option<&StateRuntime>,
+    rollout_path: &Path,
+    state_builder: Option<&ThreadMetadataBuilder>,
+    items: &[RolloutItem],
+    default_provider: &str,
+    new_thread_memory_mode: Option<&str>,
+    thread_updated_at_touch: &mut ThreadUpdatedAtTouch,
+) {
+    let updated_at = Utc::now();
+    let now = Instant::now();
+    if new_thread_memory_mode.is_some()
+        || items
+            .iter()
+            .any(codex_state::rollout_item_affects_thread_metadata)
+    {
+        state_db::apply_rollout_items(
+            state_db_ctx,
+            rollout_path,
+            default_provider,
+            state_builder,
+            items,
+            "rollout_writer",
+            new_thread_memory_mode,
+            Some(updated_at),
+        )
+        .await;
+        thread_updated_at_touch.mark_persisted(now);
+        return;
+    }
+
+    let thread_id = state_builder
+        .map(|builder| builder.id)
+        .or_else(|| metadata::builder_from_items(items, rollout_path).map(|builder| builder.id));
+    if thread_updated_at_touch
+        .last_persisted_at
+        .is_some_and(|last_persisted_at| {
+            now.duration_since(last_persisted_at) < THREAD_UPDATED_AT_TOUCH_INTERVAL
+        })
+    {
+        thread_updated_at_touch.pending_touch = thread_id.map(|thread_id| (thread_id, updated_at));
+        return;
+    }
+
+    if state_db::touch_thread_updated_at(state_db_ctx, thread_id, updated_at, "rollout_writer")
+        .await
+    {
+        thread_updated_at_touch.mark_persisted(now);
+        return;
+    }
+    state_db::apply_rollout_items(
+        state_db_ctx,
+        rollout_path,
+        default_provider,
+        state_builder,
+        items,
+        "rollout_writer",
+        new_thread_memory_mode,
+        Some(updated_at),
+    )
+    .await;
+    thread_updated_at_touch.mark_persisted(now);
 }
 
 /// Append one already-filtered rollout item to an existing rollout JSONL file.

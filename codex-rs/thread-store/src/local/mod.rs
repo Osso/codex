@@ -384,9 +384,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn raw_append_items_does_not_update_sqlite_metadata() {
-        // This pins the ThreadStore contract: raw appends are history-only. Callers that need
-        // metadata updates must use LiveThread or call update_thread_metadata explicitly.
+    async fn live_append_items_syncs_sqlite_metadata_during_recording() {
+        // The fork indexes thread metadata into SQLite *during recording* (not only at list-time
+        // reconcile), so the resume picker's SQLite-first fast path has data without a scan.
         let home = TempDir::new().expect("temp dir");
         let config = test_config(home.path());
         let runtime = codex_state::StateRuntime::init(
@@ -405,18 +405,19 @@ mod tests {
         store
             .append_items(AppendThreadItemsParams {
                 thread_id,
-                items: vec![user_message_item("raw append")],
+                items: vec![user_message_item("live append")],
             })
             .await
-            .expect("append raw item");
+            .expect("append item");
         store.flush_thread(thread_id).await.expect("flush thread");
 
-        assert_eq!(
+        assert!(
             runtime
                 .get_thread(thread_id)
                 .await
-                .expect("sqlite metadata read"),
-            None
+                .expect("sqlite metadata read")
+                .is_some(),
+            "recording-time sync should populate SQLite metadata without a list-time reconcile"
         );
     }
 

@@ -377,6 +377,8 @@ async fn recorder_materializes_on_flush_with_pending_items() -> std::io::Result<
             BaseInstructions::default(),
             Vec::new(),
         ),
+        /*state_db_ctx*/ None,
+        /*state_builder*/ None,
     )
     .await?;
 
@@ -458,6 +460,8 @@ async fn persist_reports_filesystem_error_and_retries_buffered_items() -> std::i
             BaseInstructions::default(),
             Vec::new(),
         ),
+        /*state_db_ctx*/ None,
+        /*state_builder*/ None,
     )
     .await?;
     let rollout_path = recorder.rollout_path().to_path_buf();
@@ -508,6 +512,10 @@ async fn writer_state_retries_write_error_before_reporting_flush_success() -> st
         /*meta*/ None,
         home.path().to_path_buf(),
         rollout_path.clone(),
+        /*state_db_ctx*/ None,
+        /*state_builder*/ None,
+        /*default_provider*/ String::new(),
+        /*generate_memories*/ false,
     );
     state.add_items(vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
         AgentMessageEvent {

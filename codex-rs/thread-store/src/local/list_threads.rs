@@ -155,6 +155,20 @@ pub(super) async fn list_rollout_threads(
         return Ok(page);
     }
 
+    if let Some(db_page) = list_state_db_threads(
+        state_db.as_deref(),
+        config,
+        params,
+        cursor,
+        sort_key,
+        sort_direction,
+    )
+    .await
+        && should_return_state_db_page(&db_page, params, cursor)
+    {
+        return Ok(db_page.into());
+    }
+
     let page = if params.use_state_db_only && params.archived {
         RolloutRecorder::list_archived_threads_from_state_db(
             state_db,

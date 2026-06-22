@@ -190,6 +190,8 @@ async fn find_locates_rollout_file_written_by_recorder() -> std::io::Result<()> 
             BaseInstructions::default(),
             Vec::new(),
         ),
+        /*state_db_ctx*/ None,
+        /*state_builder*/ None,
     )
     .await?;
     recorder.persist().await?;

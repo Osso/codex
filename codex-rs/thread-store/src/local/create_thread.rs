@@ -25,6 +25,7 @@ pub(super) async fn create_thread(
         model_provider_id: params.metadata.model_provider.clone(),
         generate_memories: matches!(params.metadata.memory_mode, ThreadMemoryMode::Enabled),
     };
+    let state_db_ctx = store.state_db().await;
     RolloutRecorder::new(
         &config,
         RolloutRecorderParams::new(
@@ -37,6 +38,8 @@ pub(super) async fn create_thread(
             params.dynamic_tools,
         )
         .with_multi_agent_version(params.multi_agent_version),
+        state_db_ctx,
+        /*state_builder*/ None,
     )
     .await
     .map_err(|err| ThreadStoreError::Internal {

@@ -202,6 +202,8 @@ async fn resume_materializes_compressed_rollout_path() -> anyhow::Result<()> {
     let recorder = RolloutRecorder::new(
         &config,
         RolloutRecorderParams::resume(compressed_path.clone()),
+        /*state_db_ctx*/ None,
+        /*state_builder*/ None,
     )
     .await?;
 
