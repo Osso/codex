@@ -145,6 +145,7 @@ mod network_proxy_spec;
 mod otel;
 mod permissions;
 mod resolved_permission_profile;
+pub(crate) mod rules;
 #[cfg(test)]
 mod schema;
 pub use auth_keyring::resolve_bootstrap_auth_keyring_backend_kind;
@@ -648,6 +649,10 @@ pub struct Config {
     /// been escalated. This does not disable separate safety checks such as
     /// ARC.
     pub approvals_reviewer: ApprovalsReviewer,
+
+    /// Optional MCP tool identifier (`mcp__server__tool`) used to prompt for
+    /// approval decisions instead of the built-in approval UI.
+    pub permission_prompt_tool: Option<String>,
 
     /// enforce_residency means web traffic cannot be routed outside of a
     /// particular geography. HTTP clients should direct their requests
@@ -2879,7 +2884,7 @@ impl Config {
             review_model: override_review_model,
             cwd,
             approval_policy: approval_policy_override,
-            permission_prompt_tool: _permission_prompt_tool_override,
+            permission_prompt_tool: permission_prompt_tool_override,
             approvals_reviewer: approvals_reviewer_override,
             sandbox_mode,
             permission_profile,
@@ -3706,6 +3711,7 @@ impl Config {
             explicit_permission_profile_mode,
             custom_permission_profiles,
             approvals_reviewer: constrained_approvals_reviewer.value(),
+            permission_prompt_tool: permission_prompt_tool_override,
             enforce_residency: enforce_residency.value,
             notify: cfg.notify,
             base_instructions,

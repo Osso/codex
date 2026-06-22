@@ -70,6 +70,11 @@ pub(crate) async fn load_project_instructions(
         }
     }
 
+    let rules_dir = config.codex_home.join("rules");
+    if let Some(rules) = crate::config::rules::load_rules_from_dir(rules_dir.as_ref()) {
+        loaded.append_user_rules(rules, rules_dir);
+    }
+
     (!loaded.is_empty()).then_some(loaded)
 }
 
@@ -288,6 +293,27 @@ impl LoadedAgentsMd {
             user_instructions: user_instructions
                 .filter(|instructions| !instructions.text.trim().is_empty()),
             entries: Vec::new(),
+        }
+    }
+
+    /// Appends user rule files (from `~/.codex/rules/`) to the user-level
+    /// instructions, mirroring `~/.claude/rules/` behaviour. When there are no
+    /// existing user instructions, the rules become the user instructions with
+    /// the rules directory as their source.
+    fn append_user_rules(&mut self, rules: String, source: AbsolutePathBuf) {
+        match &mut self.user_instructions {
+            Some(instructions) => {
+                if !instructions.text.trim().is_empty() {
+                    instructions.text.push_str("\n\n");
+                }
+                instructions.text.push_str(&rules);
+            }
+            None => {
+                self.user_instructions = Some(UserInstructions {
+                    text: rules,
+                    source,
+                });
+            }
         }
     }
 
