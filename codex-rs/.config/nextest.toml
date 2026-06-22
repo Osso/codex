@@ -61,12 +61,6 @@ filter = 'package(codex-core) & kind(test) & test(apply_patch_cli)'
 test-group = 'core_apply_patch_cli_integration'
 
 [[profile.default.overrides]]
-# These tests create restricted-token Windows child processes and private desktops.
-# Serialize them to avoid exhausting Windows session/global desktop resources in CI.
-filter = 'package(codex-windows-sandbox) & test(legacy_)'
-test-group = 'windows_sandbox_legacy_sessions'
-
-[[profile.default.overrides]]
 # This Codex-home startup path still exceeded the broader Windows-heavy ceiling
 # in both Windows full-CI lanes after contention was reduced.
 platform = 'cfg(windows)'

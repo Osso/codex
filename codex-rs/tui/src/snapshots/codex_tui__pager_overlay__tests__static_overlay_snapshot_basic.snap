@@ -9,6 +9,6 @@ expression: term.backend()
 "~                                       "
 "~                                       "
 "───────────────────────────────── 100% ─"
-" pgup/pgdn to page   home/end to jump   "
+" ↑/↓ to scroll   pgup/pgdn to page   hom"
 " q to quit                              "
 "                                        "

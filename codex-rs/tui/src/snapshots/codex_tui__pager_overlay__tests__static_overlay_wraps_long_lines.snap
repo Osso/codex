@@ -7,6 +7,6 @@ expression: term.backend()
 "should wrap when        "
 "rendered within a narrow"
 "─────────────────── 0% ─"
-" pgup/pgdn to page   hom"
+" ↑/↓ to scroll   pgup/pg"
 " q to quit              "
 "                        "

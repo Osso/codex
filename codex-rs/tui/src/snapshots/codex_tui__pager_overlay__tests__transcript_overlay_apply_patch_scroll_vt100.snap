@@ -11,5 +11,5 @@ expression: snapshot
     1 +hello
     2 +world
 ─────────────────────────────────────────────────────────────────────────── 0% ─
- pgup/pgdn to page   home/end to jump
- q/esc to quit   ↑ to edit prev
+ ↑/↓ to scroll   pgup/pgdn to page   home/end to jump
+ q to quit   ↑ to edit prev

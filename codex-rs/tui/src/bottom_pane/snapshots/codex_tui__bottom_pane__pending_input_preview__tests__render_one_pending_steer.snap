@@ -1,6 +1,5 @@
 ---
 source: tui/src/bottom_pane/pending_input_preview.rs
-assertion_line: 329
 expression: "format!(\"{buf:?}\")"
 ---
 Buffer {
@@ -9,7 +8,7 @@ Buffer {
         "• Messages to be submitted after next tool call ",
         "  (press esc to interrupt and send immediately) ",
         "  ↳ Please continue.                            ",
-        "    ↑ edit last steering message                ",
+        "    ⌥ + ↑ edit last steering message            ",
     ],
     styles: [
         x: 0, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
@@ -19,6 +18,6 @@ Buffer {
         x: 0, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
         x: 20, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
         x: 0, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
-        x: 32, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 36, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
     ]
 }
