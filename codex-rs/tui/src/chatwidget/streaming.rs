@@ -269,6 +269,9 @@ impl ChatWidget {
                 AgentMessageContent::Text { text } => message.push_str(text),
             }
         }
+        if let Some(pretty) = crate::inter_agent_message::pretty_inter_agent_message(&message) {
+            message = pretty;
+        }
         let parsed = parse_assistant_markdown(&message, self.config.cwd.as_path());
         self.finalize_completed_assistant_message(
             (!parsed.visible_markdown.is_empty()).then_some(parsed.visible_markdown.as_str()),

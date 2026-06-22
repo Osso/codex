@@ -83,3 +83,10 @@ fn removed_full_auto_flag_reports_migration_path() {
         Some("warning: `--full-auto` is deprecated; use `--sandbox workspace-write` instead.")
     );
 }
+
+#[test]
+fn parses_worktree_flag() {
+    let cli = Cli::parse_from(["codex-exec", "-w", "feature-a", "summarize"]);
+
+    assert_eq!(cli.worktree.as_deref(), Some("feature-a"));
+}
