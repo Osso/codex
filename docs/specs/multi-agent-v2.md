@@ -11,73 +11,71 @@ message, list, wait on, and close child agents. Source lives in
 
 ### Tool surface (six tools)
 
-- [x] `spawn_agent` — spawn a child with a `task_name`, optional fork
+- [ ] `spawn_agent` — spawn a child with a `task_name`, optional fork
       mode, and optional agent-type/model overrides; returns the
       child's canonical agent path.
-- [x] `send_message` — send a message to an existing child or to root.
-- [x] `followup_task` — assign a follow-up task; interrupts a busy
+- [ ] `send_message` — send a message to an existing child or to root.
+- [ ] `followup_task` — assign a follow-up task; interrupts a busy
       child without losing the message.
-- [x] `wait_agent` — block until mailbox activity / timeout; returns
+- [ ] `wait_agent` — block until mailbox activity / timeout; returns
       a summary of changed senders.
-- [x] `list_agents` — enumerate live agents with status + last task
+- [ ] `list_agents` — enumerate live agents with status + last task
       message; supports relative-path-prefix filtering.
-- [x] `interrupt_agent` — interrupt a child by task-name target (v2; upstream renamed from `close_agent`).
+- [ ] `interrupt_agent` — interrupt a child by task-name target (v2; upstream renamed from `close_agent`).
 
 ### Spawn semantics
 
-- [x] Requires a `task_name`.
-- [x] `fork_turns` accepts `none` / `all` / positive integer string.
+- [ ] Requires a `task_name`.
+- [ ] `fork_turns` accepts `none` / `all` / positive integer string.
       Rejects invalid strings and zero.
-- [x] `fork_turns:all` is the default and rejects child model
+- [ ] `fork_turns:all` is the default and rejects child model
       overrides.
-- [x] `fork_turns:none` and partial-fork variants allow agent-type
+- [ ] `fork_turns:none` and partial-fork variants allow agent-type
       overrides.
-- [x] Rejects the legacy v1 `items` field and the legacy
+- [ ] Rejects the legacy v1 `items` field and the legacy
       `fork_context` field.
-- [x] Returns the child's path; `send_message` accepts that path
+- [ ] Returns the child's path; `send_message` accepts that path
       verbatim or as a relative form.
-- [x] Omits `agent_id` from the response when the child is named.
-- [x] Surfaces task-name validation errors back to the model.
-- [x] Build config preserves turn-context values and base user
+- [ ] Omits `agent_id` from the response when the child is named.
+- [ ] Surfaces task-name validation errors back to the model.
+- [ ] Build config preserves turn-context values and base user
       instructions; resume builds clear base instructions.
 
 ### Message routing
 
-- [x] `send_message` accepts a root target from a child.
-- [x] `send_message` rejects the legacy `items` field and an
+- [ ] `send_message` accepts a root target from a child.
+- [ ] `send_message` rejects the legacy `items` field and an
       `interrupt` parameter.
-- [x] `followup_task` rejects a root target from a child.
-- [x] `followup_task` interrupts a busy child without losing the
+- [ ] `followup_task` rejects a root target from a child.
+- [ ] `followup_task` interrupts a busy child without losing the
       message.
-- [x] `followup_task` completion notifies the parent on every turn.
-- [x] `followup_task` rejects the legacy `items` field.
-- [x] An interrupted turn does NOT notify the parent.
+- [ ] `followup_task` completion notifies the parent on every turn.
+- [ ] `followup_task` rejects the legacy `items` field.
+- [ ] An interrupted turn does NOT notify the parent.
 
 ### List
 
-- [x] Returns completed status and the last task message per agent.
-- [x] Filters by relative path prefix.
-- [x] Omits closed agents.
+- [ ] Returns completed status and the last task message per agent.
+- [ ] Filters by relative path prefix.
+- [ ] Omits closed agents.
 
 ### Wait
 
-- [x] Accepts a timeout-only argument.
-- [x] Returns "no agents" without waiting when there are none.
-- [x] Returns a summary for mailbox activity.
-- [x] Returns immediately for mail already queued.
-- [x] Wakes on any mailbox notification.
-- [x] Does NOT return completed content (live signal only).
+- [ ] Accepts a timeout-only argument.
+- [ ] Returns "no agents" without waiting when there are none.
+- [ ] Returns a summary for mailbox activity.
+- [ ] Returns immediately for mail already queued.
+- [ ] Wakes on any mailbox notification.
+- [ ] Does NOT return completed content (live signal only).
 
 ### Close
 
-- [x] Accepts a task-name target.
-- [x] Rejects a root target and a raw `agent_id`.
+- [ ] Accepts a task-name target.
+- [ ] Rejects a root target and a raw `agent_id`.
 
 ## How it works
 
 - `docs/wiki/systems/multi-agent-v2.md` (stub — not yet written).
-- Fork-turn boundaries are described in
-  `codex-rs/core/src/thread_rollout_truncation.rs`.
 
 ## Implementation inventory
 
@@ -138,24 +136,15 @@ These are improvements promoted from PLAN.md; they are not yet shipped.
       `GIT_SEQUENCE_EDITOR=true` where appropriate) for
       non-interactive operations so automated `git rebase --continue`
       cannot open an editor.
-
-## Rebase risk
-
-**HIGH.** Upstream still ships v1 multi-agent alongside v2. After a rebase:
-1. Re-delete the v1 directory + handler imports + the 5 `ToolHandlerKind::*V1` variants + `Feature::LegacyMultiAgentV1` (removed in commit `583ed3144a`).
-2. Verify v2 spawn / send_message / wait / list / close still pass after the registry-plan three-way merge.
-3. Re-generate schemas if upstream touched `protocol/v2.rs`.
-4. Cross-check the "What it must do" bullets against the post-rebase test names.
+- [ ] Decide whether `list_agents` should default to `non_final` for
+      model-facing calls, or keep `all` as default and add a separate
+      `list_running_agents` helper.
 
 ## Out of scope
 
 - Reviving the deprecated v1 multi-agent tool surface. v1 was
   removed in commit `583ed3144a`. Any compat work targets v2's
   protocol, not a re-introduction of v1 names.
-
-## Open questions
-
-- Should `list_agents` default to `non_final` for model-facing
-  calls, or keep `all` as default and add a separate
-  `list_running_agents` helper? Current bias: `all` for
-  back-compat plus an explicit `status_filter`.
+- Rebase-risk tracking. During merge planning, verify v2 spawn,
+  `send_message`, `wait_agent`, and `list_agents` tests after registry changes,
+  and regenerate schemas if `protocol/v2.rs` changes.

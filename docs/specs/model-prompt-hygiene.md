@@ -9,7 +9,7 @@ This spec covers two small but merge-sensitive fork-local changes that keep mode
 - [ ] The instruction does not over-constrain edit paths (no exhaustive list of required conditions).
 
 ### Snapshot ignore
-- [x] `.gitignore` includes a rule ignoring `*.snap.new` files.
+- [ ] `.gitignore` includes a rule ignoring `*.snap.new` files.
 
 ## How it works
 
@@ -27,7 +27,7 @@ This spec covers two small but merge-sensitive fork-local changes that keep mode
 
 - No automated tests. Re-run tests that consume model metadata when touching `models.json`; review pending snapshots directly before accepting them.
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Low to medium. Upstream frequently regenerates `codex-rs/models-manager/models.json`, so inspect the GPT-5.4 model entry by hand after each merge instead of assuming a JSON merge preserved the intended prompt text.
 

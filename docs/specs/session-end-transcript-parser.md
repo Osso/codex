@@ -6,11 +6,11 @@ Hook binaries that need the session transcript path (for post-run summarization,
 
 ### Path extraction
 
-- [x] Parses the nested `hook_event.transcript_path` field (new format) and returns it (`reads_codex_nested_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
-- [x] Falls back to the top-level `transcript_path` field (legacy format) when the nested path is absent (`reads_legacy_top_level_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
-- [x] When both fields are present, the top-level `transcript_path` takes precedence (`prefers_top_level_transcript_path_when_both_exist` in `codex-rs/hooks/src/session_end.rs`).
-- [x] Returns `None` when neither field is present (`returns_none_for_missing_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
-- [x] Returns `None` for invalid or truncated JSON input (`returns_none_for_invalid_json` in `codex-rs/hooks/src/session_end.rs`).
+- [ ] Parses the nested `hook_event.transcript_path` field (new format) and returns it (`reads_codex_nested_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
+- [ ] Falls back to the top-level `transcript_path` field (legacy format) when the nested path is absent (`reads_legacy_top_level_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
+- [ ] When both fields are present, the top-level `transcript_path` takes precedence (`prefers_top_level_transcript_path_when_both_exist` in `codex-rs/hooks/src/session_end.rs`).
+- [ ] Returns `None` when neither field is present (`returns_none_for_missing_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
+- [ ] Returns `None` for invalid or truncated JSON input (`returns_none_for_invalid_json` in `codex-rs/hooks/src/session_end.rs`).
 
 ### CLI binary
 
@@ -31,7 +31,7 @@ Hook binaries that need the session transcript path (for post-run summarization,
 
 - `codex-rs/hooks/src/session_end.rs` — `reads_legacy_top_level_transcript_path`, `reads_codex_nested_transcript_path`, `prefers_top_level_transcript_path_when_both_exist`, `returns_none_for_missing_transcript_path`, `returns_none_for_invalid_json`
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Low — pure additive crate surface. Just make sure the binary target still resolves in `codex-rs/hooks/Cargo.toml` after any workspace reorganization.
 

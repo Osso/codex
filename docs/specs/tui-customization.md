@@ -17,11 +17,11 @@ This fork adds user-facing tweaks to the Codex TUI that are absent from upstream
 
 ### Transcript overlay height cache
 
-- [x] During esc-esc backtrack, transcript row renderables stay alive so wrapped-height calculations remain cached across overlay redraws (`set_highlight_cell_keeps_cached_heights`).
+- [ ] During esc-esc backtrack, transcript row renderables stay alive so wrapped-height calculations remain cached across overlay redraws (`set_highlight_cell_keeps_cached_heights`).
 
 ### Double-Esc backtrack picker
 
-- [x] The backtrack picker returns one `SelectionItem` per prior user prompt, oldest-first, with multi-line prompts collapsed to a single line (`backtrack_picker_items_show_one_prompt_per_line_oldest_first`).
+- [ ] The backtrack picker returns one `SelectionItem` per prior user prompt, oldest-first, with multi-line prompts collapsed to a single line (`backtrack_picker_items_show_one_prompt_per_line_oldest_first`).
 - [ ] Double Esc opens the compact bottom-pane `ListSelectionView` instead of the full transcript overlay.
 - [ ] The picker is searchable and initially scrolled to the newest prompt.
 - [ ] The picker uses a taller per-view row cap (14 rows) without altering the global popup default.
@@ -73,7 +73,7 @@ This fork adds user-facing tweaks to the Codex TUI that are absent from upstream
 - `codex-rs/tui/src/pager_overlay.rs` — `tests::set_highlight_cell_keeps_cached_heights` (transcript height cache regression).
 - `codex-rs/tui/src/snapshots/` — TUI snapshot suite (layout and status rendering changes including queued-message indicator).
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Upstream restyles the TUI frequently; the two color config entries are additive and usually survive, but the overlay changes touch files upstream also edits. After a rebase, manually smoke-test double Esc from an empty composer: first press shows the hint, second press opens the single-line prompt picker rather than the transcript overlay; the newest prompt should be selected at the bottom. **Risk: Medium.**
 

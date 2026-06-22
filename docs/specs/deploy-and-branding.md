@@ -9,8 +9,8 @@ The fork ships a `deploy.sh` at the repo root that builds and installs the `code
 - [ ] `deploy.sh` installs the resulting binary into `$CODEX_INSTALL_ROOT/bin`.
 
 ### Branding split
-- [x] `CODEX_CLI_VERSION` is plain semver (no suffix) and is what update checks use.
-- [x] `CODEX_CLI_DISPLAY_VERSION` equals `CODEX_CLI_VERSION` with the `-osso` suffix appended.
+- [ ] `CODEX_CLI_VERSION` is plain semver (no suffix) and is what update checks use.
+- [ ] `CODEX_CLI_DISPLAY_VERSION` equals `CODEX_CLI_VERSION` with the `-osso` suffix appended.
 - [ ] The UI (version display) uses `CODEX_CLI_DISPLAY_VERSION`.
 - [ ] Update-check logic uses `CODEX_CLI_VERSION`, not the display version.
 
@@ -37,7 +37,7 @@ The fork ships a `deploy.sh` at the repo root that builds and installs the `code
 - `codex-rs/tui/src/version.rs` — `cli_version_is_plain_semver_for_update_checks`: asserts `CODEX_CLI_VERSION` parses as plain semver.
 - `codex-rs/tui/src/version.rs` — `display_version_keeps_local_branding`: asserts `CODEX_CLI_DISPLAY_VERSION` equals `{CODEX_CLI_VERSION}-osso`.
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Medium. Every upstream version bump will conflict with the branding split; walk through `version.rs` manually each time.
 

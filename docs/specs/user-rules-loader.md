@@ -5,15 +5,15 @@ The user-rules-loader feature mirrors Claude Code's `~/.claude/rules/` directory
 ## What it must do
 
 ### Directory discovery
-- [x] Returns `None` when `$CODEX_HOME/rules/` does not exist (no error raised).
-- [x] Returns `None` when the directory exists but contains no non-empty `*.md` files.
+- [ ] Returns `None` when `$CODEX_HOME/rules/` does not exist (no error raised).
+- [ ] Returns `None` when the directory exists but contains no non-empty `*.md` files.
 
 ### File loading
-- [x] Loads only `*.md` files; non-markdown files in the directory are ignored.
-- [x] Files are sorted by filename before reading, producing deterministic ordering.
-- [x] Each file's content is trimmed of leading/trailing whitespace before inclusion.
-- [x] Files whose trimmed content is empty are silently skipped.
-- [x] Non-empty trimmed contents are joined with a double newline (`\n\n`).
+- [ ] Loads only `*.md` files; non-markdown files in the directory are ignored.
+- [ ] Files are sorted by filename before reading, producing deterministic ordering.
+- [ ] Each file's content is trimmed of leading/trailing whitespace before inclusion.
+- [ ] Files whose trimmed content is empty are silently skipped.
+- [ ] Non-empty trimmed contents are joined with a double newline (`\n\n`).
 
 ### Instruction assembly integration
 - [ ] The concatenated rules string is appended to the user instructions block assembled in `codex-rs/core/src/agents_md.rs`.
@@ -39,7 +39,7 @@ The user-rules-loader feature mirrors Claude Code's `~/.claude/rules/` directory
 
 Run with: `cargo test -p codex-core config::rules`
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Low. Watch for upstream adding a competing "global rules" feature — if so, migrate rather than duplicate.
 

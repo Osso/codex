@@ -6,10 +6,10 @@ The resume picker SQLite-first listing keeps `codex resume` startup latency prop
 
 ### SQLite-first listing
 
-- [x] Normal local thread listing queries SQLite first even when the caller did not set `use_state_db_only`.
-- [x] If SQLite returns a non-empty page, a cursor page, or the caller explicitly requested state-DB-only behavior, the thread-store returns that page without scanning rollout heads.
-- [x] If SQLite cannot answer or returns an empty first page, the existing rollout scan/repair path is used as a fallback, keeping older or incomplete stores functional.
-- [x] SQLite-supplied preview text is used for picker rows without requiring a rollout head scan.
+- [ ] Normal local thread listing queries SQLite first even when the caller did not set `use_state_db_only`.
+- [ ] If SQLite returns a non-empty page, a cursor page, or the caller explicitly requested state-DB-only behavior, the thread-store returns that page without scanning rollout heads.
+- [ ] If SQLite cannot answer or returns an empty first page, the existing rollout scan/repair path is used as a fallback, keeping older or incomplete stores functional.
+- [ ] SQLite-supplied preview text is used for picker rows without requiring a rollout head scan.
 
 ### Fast targeted lookup
 
@@ -18,8 +18,8 @@ The resume picker SQLite-first listing keeps `codex resume` startup latency prop
 
 ### Correctness constraints
 
-- [x] SQLite title search results are preserved (not silently dropped by the fallback path).
-- [x] Active/archived collection selection is respected when the state DB answers the query.
+- [ ] SQLite title search results are preserved (not silently dropped by the fallback path).
+- [ ] Active/archived collection selection is respected when the state DB answers the query.
 - [ ] Full selected-session resume still loads the complete rollout history for the chosen thread; this feature only covers picker/list discovery latency.
 
 ## How it works
@@ -40,7 +40,7 @@ The resume picker SQLite-first listing keeps `codex resume` startup latency prop
 
 Run: `cargo test -p codex-thread-store local::list_threads` and `cargo test -p codex-tui resume_picker`.
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Medium. Upstream may keep the rollout recorder filesystem-first repair policy. Preserve the thread-store boundary behavior: picker/list callers must get DB-backed rows first, and rollout head parsing must be a fallback or lazy visible-row operation — not the initial rendering path.
 

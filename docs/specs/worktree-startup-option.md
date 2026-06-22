@@ -5,7 +5,7 @@ The `-w`/`--worktree <NAME>` startup flag creates or reuses a sibling Git worktr
 ## What it must do
 
 ### CLI surface
-- [x] Accept `-w`/`--worktree <NAME>` as a flag on both `codex` and `codex-exec` binaries.
+- [ ] Accept `-w`/`--worktree <NAME>` as a flag on both `codex` and `codex-exec` binaries.
 
 ### Worktree resolution
 - [ ] If a worktree named `<NAME>` already exists as a sibling directory, reuse it without re-creating.
@@ -32,7 +32,7 @@ The `-w`/`--worktree <NAME>` startup flag creates or reuses a sibling Git worktr
 
 - `codex-rs/exec/src/cli_tests.rs` — `parses_worktree_flag`: asserts `-w feature-a` is parsed and stored correctly.
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Medium. Shared CLI option plumbing and TUI/exec startup are active upstream surfaces; keep the behavior isolated in git-utils and re-check both binary entry points after merge resolution.
 

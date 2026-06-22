@@ -14,13 +14,13 @@ The `/run-plan` slash command automates checklist-driven work by walking `PLAN.m
 - [ ] `PLAN_FILE=1` is set when the default `PLAN.md` is used, signaling the default to downstream hooks.
 
 ### Plan-item extraction
-- [x] The first `- [ ]` or `* [ ]` line (unchecked item) is found and returned as the next prompt.
-- [x] Already-checked items (`- [x]`, `* [x]`) are skipped.
-- [x] Returns `None` (no submission) when all items are checked.
-- [x] Returns an `io::Error` (reported as a command error, not a silent no-op) when the plan file does not exist.
+- [ ] The first `- [ ]` or `* [ ]` line (unchecked item) is found and returned as the next prompt.
+- [ ] Already-checked items (`- [x]`, `* [x]`) are skipped.
+- [ ] Returns `None` (no submission) when all items are checked.
+- [ ] Returns an `io::Error` (reported as a command error, not a silent no-op) when the plan file does not exist.
 
 ### Error reporting
-- [x] A missing plan file produces a visible command error rather than a silent no-op submission.
+- [ ] A missing plan file produces a visible command error rather than a silent no-op submission.
 
 ## How it works
 
@@ -38,7 +38,7 @@ The `/run-plan` slash command automates checklist-driven work by walking `PLAN.m
 - `codex-rs/tui/src/chatwidget/slash_dispatch.rs` — `tests::returns_none_without_unchecked_plan_item`
 - `codex-rs/tui/src/chatwidget/slash_dispatch.rs` — `tests::returns_error_for_missing_plan_file`
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Upstream rewrites the slash-command dispatch regularly. If the enum dispatch changes shape, re-port `dispatch_run_plan`.
 

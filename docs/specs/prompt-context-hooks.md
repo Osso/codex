@@ -6,16 +6,16 @@ Hook binaries registered under `SessionStart`, `UserPromptSubmit`, and `Stop` ev
 
 ### Context injection
 
-- [x] A `SessionStart` hook whose stdout contains `additionalContext` has that text prepended to the first user message before it reaches the model (`plain_stdout_becomes_model_context` in `codex-rs/hooks/src/events/session_start.rs`).
-- [x] A `UserPromptSubmit` hook can prepend additional context to the user's message (`user_prompt_hook_additional_context_is_prepended_to_input` in `codex-rs/core/src/session/tests.rs`).
+- [ ] A `SessionStart` hook whose stdout contains `additionalContext` has that text prepended to the first user message before it reaches the model (`plain_stdout_becomes_model_context` in `codex-rs/hooks/src/events/session_start.rs`).
+- [ ] A `UserPromptSubmit` hook can prepend additional context to the user's message (`user_prompt_hook_additional_context_is_prepended_to_input` in `codex-rs/core/src/session/tests.rs`).
 - [ ] A `Stop` hook returning `additionalContext` carries that text forward so it is prepended to the next user prompt on the following turn.
-- [x] When the hook update is a plain text (single-item) replacement, the context is prepended rather than replacing the existing input (`single_text_user_prompt_hook_update_is_prepended_instead_of_replacing_input` in `codex-rs/core/src/session/tests.rs`).
-- [x] When the hook update is an array replacement, the input is replaced wholesale rather than prepended (`array_user_prompt_hook_update_still_replaces_input` in `codex-rs/core/src/session/tests.rs`).
+- [ ] When the hook update is a plain text (single-item) replacement, the context is prepended rather than replacing the existing input (`single_text_user_prompt_hook_update_is_prepended_instead_of_replacing_input` in `codex-rs/core/src/session/tests.rs`).
+- [ ] When the hook update is an array replacement, the input is replaced wholesale rather than prepended (`array_user_prompt_hook_update_still_replaces_input` in `codex-rs/core/src/session/tests.rs`).
 
 ### Multiple-block separation
 
-- [x] Multiple simultaneous hook context blocks are separated by CRLF and rendered as distinct content blocks, not concatenated (`prepend_user_text_input_separates_multiple_prepended_context_blocks` in `codex-rs/core/src/session/tests.rs`).
-- [x] Prepending inserts the hook context before existing input items (`prepend_user_text_input_adds_context_before_existing_items` in `codex-rs/core/src/session/tests.rs`).
+- [ ] Multiple simultaneous hook context blocks are separated by CRLF and rendered as distinct content blocks, not concatenated (`prepend_user_text_input_separates_multiple_prepended_context_blocks` in `codex-rs/core/src/session/tests.rs`).
+- [ ] Prepending inserts the hook context before existing input items (`prepend_user_text_input_adds_context_before_existing_items` in `codex-rs/core/src/session/tests.rs`).
 
 ### Hook label rendering
 
@@ -23,9 +23,9 @@ Hook binaries registered under `SessionStart`, `UserPromptSubmit`, and `Stop` ev
 
 ### Stop-hook context handling
 
-- [x] A `Stop` hook returning `continue=false` blocks the stop and may carry a reason; it does not carry its block reason forward into the next user prompt (`continue_false_overrides_block_decision` in `codex-rs/hooks/src/events/stop.rs`).
-- [x] `SessionStart` `continue=false` preserves any context for later turns without immediately blocking (`continue_false_preserves_context_for_later_turns` in `codex-rs/hooks/src/events/session_start.rs`).
-- [x] `UserPromptSubmit` `continue=false` preserves context for later turns (`continue_false_preserves_context_for_later_turns` in `codex-rs/hooks/src/events/user_prompt_submit.rs`).
+- [ ] A `Stop` hook returning `continue=false` blocks the stop and may carry a reason; it does not carry its block reason forward into the next user prompt (`continue_false_overrides_block_decision` in `codex-rs/hooks/src/events/stop.rs`).
+- [ ] `SessionStart` `continue=false` preserves any context for later turns without immediately blocking (`continue_false_preserves_context_for_later_turns` in `codex-rs/hooks/src/events/session_start.rs`).
+- [ ] `UserPromptSubmit` `continue=false` preserves context for later turns (`continue_false_preserves_context_for_later_turns` in `codex-rs/hooks/src/events/user_prompt_submit.rs`).
 
 ### Input normalization on steer
 
@@ -56,7 +56,7 @@ Hook binaries registered under `SessionStart`, `UserPromptSubmit`, and `Stop` ev
 - `codex-rs/hooks/src/events/stop.rs` — `block_decision_with_reason_sets_continuation_prompt`, `block_decision_without_reason_is_invalid`, `continue_false_overrides_block_decision`
 - `codex-rs/core/src/session/tests.rs` — `single_text_user_prompt_hook_update_is_prepended_instead_of_replacing_input`, `array_user_prompt_hook_update_still_replaces_input`, `user_prompt_hook_additional_context_is_prepended_to_input`, `prepend_user_text_input_adds_context_before_existing_items`, `prepend_user_text_input_separates_multiple_prepended_context_blocks`
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Upstream is actively refactoring the hooks crate. Watch for renames of `additional_context`/`additionalContext` JSON keys; changes to how `session/turn.rs` assembles user input items (the CRLF separator lives there); changes to `history_cell/hook_cell.rs` (upstream tends to rewrite the rendering paths). If upstream adds native Claude-format hook support, reconcile rather than drop this code.
 

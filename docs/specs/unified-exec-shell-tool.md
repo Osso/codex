@@ -12,7 +12,7 @@ The fork publicly registers only `exec_command` and `write_stdin`, both backed b
 - [ ] `ToolHandlerKind::Shell` and `ToolHandlerKind::ShellCommand` variants do not exist as public-facing kinds.
 
 ### Parallel eligibility
-- [x] The parallel-eligibility list is narrowed to exactly `unified_exec | exec_command | write_stdin` — no legacy aliases included.
+- [ ] The parallel-eligibility list is narrowed to exactly `unified_exec | exec_command | write_stdin` — no legacy aliases included.
 
 ### Internal plumbing preservation
 - [ ] Legacy handler source may remain as internal plumbing but must not be reachable through public tool dispatch.
@@ -36,7 +36,7 @@ The fork publicly registers only `exec_command` and `write_stdin`, both backed b
 
 - `codex-rs/core/src/tools/spec_plan_tests.rs` — `test_parallel_support_flags` (asserts parallel-eligibility list).
 
-## Rebase risk
+## Known gaps (current cycle)
 
 HIGH. Upstream still ships the legacy shell aliases. After a rebase: keep `Feature::LegacyShellCompat` gone, keep `ToolHandlerKind::{Shell,ShellCommand}` variants gone, keep `spec_plan.rs` from publicly registering the old aliases, and trim the parallel-eligibility list back to the three current names.
 

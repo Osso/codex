@@ -6,7 +6,7 @@ Existing hook binaries wired to pre-tool-use and post-tool-use events expect the
 
 ### Detection and translation
 
-- [x] When a `PreToolUse` event carries `tool_name = "apply_patch"` and the patch touches exactly one file, the hook receives a synthesized `{ file_path, content }` input matching the Claude `Write` tool shape (`command_input_translates_single_file_apply_patch_for_claude_write_hooks` in `codex-rs/hooks/src/events/pre_tool_use.rs`).
+- [ ] When a `PreToolUse` event carries `tool_name = "apply_patch"` and the patch touches exactly one file, the hook receives a synthesized `{ file_path, content }` input matching the Claude `Write` tool shape (`command_input_translates_single_file_apply_patch_for_claude_write_hooks` in `codex-rs/hooks/src/events/pre_tool_use.rs`).
 - [ ] When a `PostToolUse` event carries `tool_name = "apply_patch"` and the patch touches exactly one file, the same translation applies (translation path confirmed in `codex-rs/hooks/src/events/post_tool_use.rs` lines 147, 342, 350; no dedicated async test found for post-tool-use translation).
 - [ ] Multi-file `apply_patch` inputs are intentionally not translated; hooks receive the raw `apply_patch` input unchanged.
 
@@ -29,7 +29,7 @@ Existing hook binaries wired to pre-tool-use and post-tool-use events expect the
 
 - `codex-rs/hooks/src/events/pre_tool_use.rs` — `command_input_translates_single_file_apply_patch_for_claude_write_hooks`
 
-## Rebase risk
+## Known gaps (current cycle)
 
 If upstream changes the `apply_patch` tool input schema (e.g. moves from command string to structured form), the translator must be updated. Multi-file patches are intentionally not translated — do not silently "fix" this.
 

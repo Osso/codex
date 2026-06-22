@@ -13,37 +13,37 @@ harnesses. Source lives in `codex-rs/core/src/permission_prompt.rs` and
 
 ### CLI / config surface
 
-- [x] Accept `--permission-prompt-tool <mcp__server__tool>` on `codex` and `codex exec`.
-- [x] Accept `permission_prompt_tool` in `~/.codex/config.toml` and via `-c permission_prompt_tool=...` overrides.
-- [x] Thread the configured tool through `SessionConfiguration` so it's part of the per-session snapshot.
+- [ ] Accept `--permission-prompt-tool <mcp__server__tool>` on `codex` and `codex exec`.
+- [ ] Accept `permission_prompt_tool` in `~/.codex/config.toml` and via `-c permission_prompt_tool=...` overrides.
+- [ ] Thread the configured tool through `SessionConfiguration` so it's part of the per-session snapshot.
 
 ### Approval loop
 
-- [x] When `AskForApproval::OnRequest` would prompt the user for a shell/exec call AND a permission prompt tool is configured, call the configured MCP tool first and honor its decision.
-- [x] No tool configured → fall through to the existing interactive prompt.
-- [x] Invalid tool name (not in `mcp__server__tool` shape) → fall through to the interactive prompt.
-- [x] Tool errors / timeouts / connection failures → fall through to the interactive prompt.
-- [x] Malformed tool response (missing `behavior`, non-JSON, etc.) → fall through to the interactive prompt.
+- [ ] When `AskForApproval::OnRequest` would prompt the user for a shell/exec call AND a permission prompt tool is configured, call the configured MCP tool first and honor its decision.
+- [ ] No tool configured → fall through to the existing interactive prompt.
+- [ ] Invalid tool name (not in `mcp__server__tool` shape) → fall through to the interactive prompt.
+- [ ] Tool errors / timeouts / connection failures → fall through to the interactive prompt.
+- [ ] Malformed tool response (missing `behavior`, non-JSON, etc.) → fall through to the interactive prompt.
 
 ### Decision shapes
 
-- [x] `{"behavior":"allow"}` → command runs without further prompting.
-- [x] `{"behavior":"allow","updatedInput":{...}}` → command runs with the rewritten input from `updatedInput`.
-- [x] `{"behavior":"deny","message":"..."}` → command is rejected with the supplied reason.
-- [x] `updatedPermissions:[{type:"addRules",destination,behavior,rules:[...]}]` is honored when present alongside the decision.
+- [ ] `{"behavior":"allow"}` → command runs without further prompting.
+- [ ] `{"behavior":"allow","updatedInput":{...}}` → command runs with the rewritten input from `updatedInput`.
+- [ ] `{"behavior":"deny","message":"..."}` → command is rejected with the supplied reason.
+- [ ] `updatedPermissions:[{type:"addRules",destination,behavior,rules:[...]}]` is honored when present alongside the decision.
 
 ### Rule persistence
 
-- [x] `destination:"session"` + `behavior:"allow"` rule suppresses future prompts for the matching `{toolName, ruleContent}` in the same run.
-- [x] `destination:"userSettings"` writes the rule to `~/.codex/config.toml` and suppresses future prompts (across sessions).
-- [x] `destination:"projectSettings"` writes to repo-root `.codex/config.toml`.
-- [x] `destination:"localSettings"` writes to `.codex/config.local.toml`.
-- [x] Persisting via `toml_edit` preserves existing TOML formatting (no full reserialization).
-- [x] Non-session rules do NOT suppress in-memory follow-up prompts unless they ALSO match the persisted-rules check.
+- [ ] `destination:"session"` + `behavior:"allow"` rule suppresses future prompts for the matching `{toolName, ruleContent}` in the same run.
+- [ ] `destination:"userSettings"` writes the rule to `~/.codex/config.toml` and suppresses future prompts (across sessions).
+- [ ] `destination:"projectSettings"` writes to repo-root `.codex/config.toml`.
+- [ ] `destination:"localSettings"` writes to `.codex/config.local.toml`.
+- [ ] Persisting via `toml_edit` preserves existing TOML formatting (no full reserialization).
+- [ ] Non-session rules do NOT suppress in-memory follow-up prompts unless they ALSO match the persisted-rules check.
 
 ### Hook import
 
-- [x] `codex hooks import-claude` reads `permissionPromptTool` from the imported Claude settings and writes it to the Codex config.
+- [ ] `codex hooks import-claude` reads `permissionPromptTool` from the imported Claude settings and writes it to the Codex config.
 
 ## How it works
 
@@ -93,11 +93,9 @@ harnesses. Source lives in `codex-rs/core/src/permission_prompt.rs` and
 
 None — feature is shipped (commit `531e371da6 Add MCP permission prompt approval flow`).
 
-## Rebase risk
-
-**HIGH.** Touches the approval loop, config editing, MCP tool surface, and shared CLI options. Shipped in commit `531e371da6`. Use the "What it must do" bullets as the conformance checklist after resolving merges; if any bullet's test fails, the merge is not done. Re-run after rebase: `cargo test -p codex-core permission_prompt`, `cargo test -p codex-core session::tests`, `cargo test -p codex-exec cli_tests`, `cargo test -p codex-core config::edit_tests`.
-
 ## Out of scope
 
 - Reimplementing Claude Code's full rule-matching syntax. Current implementation does exact `ruleContent` equality only; globbing/regex matching can land later.
 - A Codex-native TUI for the approval modal. The existing interactive prompt is the fallback when no MCP tool is configured.
+- Rebase-risk tracking. During merge planning, re-run the permission-prompt
+  tests listed in `Tests asserting this spec`.

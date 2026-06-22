@@ -5,8 +5,8 @@ When exporting the shell environment to child processes, `PWD` is stripped from 
 ## What it must do
 
 ### Environment export filtering
-- [x] `PWD` is excluded from the environment variable set exported to child shell processes.
-- [x] Default excludes behaviour strips `PWD` even when the caller does not explicitly list it.
+- [ ] `PWD` is excluded from the environment variable set exported to child shell processes.
+- [ ] Default excludes behaviour strips `PWD` even when the caller does not explicitly list it.
 - [ ] The exclusion applies regardless of case on case-insensitive platforms.
 
 ### Correctness
@@ -28,7 +28,7 @@ When exporting the shell environment to child processes, `PWD` is stripped from 
 - `codex-rs/core/src/exec_env_tests.rs` — `test_excludes_pwd_state` (direct regression for PWD exclusion).
 - `codex-rs/core/src/exec_env_tests.rs` — `test_core_inherit_with_default_excludes_enabled` (default-excludes path covers PWD).
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Low — 16-line change plus tests.
 

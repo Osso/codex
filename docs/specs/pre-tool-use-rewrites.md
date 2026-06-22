@@ -6,13 +6,13 @@ PreToolUse command rewrites let external hooks transparently substitute a differ
 
 ### Permission decisions and rewrites
 
-- [x] `permissionDecision: allow` approves the current tool invocation.
-- [x] `permissionDecision: allow` paired with `updatedInput` also rewrites the invocation before dispatch.
-- [x] `permissionDecision: ask` is accepted as "continue, but do not approve"; the normal Codex permission flow still runs.
-- [x] `permissionDecision: ask` paired with `updatedInput` rewrites the invocation before that permission flow.
+- [ ] `permissionDecision: allow` approves the current tool invocation.
+- [ ] `permissionDecision: allow` paired with `updatedInput` also rewrites the invocation before dispatch.
+- [ ] `permissionDecision: ask` is accepted as "continue, but do not approve"; the normal Codex permission flow still runs.
+- [ ] `permissionDecision: ask` paired with `updatedInput` rewrites the invocation before that permission flow.
 - [ ] A rewrite is dropped when the same hook also blocks; block wins.
-- [x] The hook that finishes last (by completion order) wins when multiple hooks each supply an `updatedInput`; hooks still see the original input.
-- [x] `permissionDecision: allow` without `updatedInput` grants approval and leaves the invocation unchanged.
+- [ ] The hook that finishes last (by completion order) wins when multiple hooks each supply an `updatedInput`; hooks still see the original input.
+- [ ] `permissionDecision: allow` without `updatedInput` grants approval and leaves the invocation unchanged.
 
 ### Shell payload shapes
 
@@ -53,7 +53,7 @@ PreToolUse command rewrites let external hooks transparently substitute a differ
 
 Run: `cargo test -p codex-hooks output_parser` and `cargo test -p codex-hooks pre_tool_use`.
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Medium. The `with_updated_hook_input` trait addition on `ToolHandler` is this fork's extension point; if upstream renames the dispatcher or splits the trait, re-port the default no-op and the `unified_exec` impl. The `output_parser` schema relaxation is the most fragile piece — upstream may re-tighten unsupported-field validation, in which case re-add the explicit `permissionDecision: allow` approval behavior, the `permissionDecision: ask` non-approval behavior, and their optional `updatedInput` rewrite pairing.
 

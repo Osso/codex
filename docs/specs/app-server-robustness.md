@@ -9,8 +9,8 @@ This spec covers a cluster of six independent bug fixes to the app-server and MC
 - [ ] No startup notification is silently lost when the client channel is at capacity.
 
 ### Auth reload before MCP account reads
-- [x] App-server reloads auth state before processing MCP account reads, so a freshly logged-in token is visible without a restart.
-- [x] Account read after a login cycle returns the new account data (asserted by `codex-rs/app-server/tests/suite/auth.rs` and `codex-rs/app-server/tests/suite/v2/account.rs`).
+- [ ] App-server reloads auth state before processing MCP account reads, so a freshly logged-in token is visible without a restart.
+- [ ] Account read after a login cycle returns the new account data (asserted by `codex-rs/app-server/tests/suite/auth.rs` and `codex-rs/app-server/tests/suite/v2/account.rs`).
 
 ### Login issuer override gated to debug builds
 - [ ] The app-server login issuer override is accepted only in debug builds; release builds reject or ignore the override.
@@ -21,12 +21,12 @@ This spec covers a cluster of six independent bug fixes to the app-server and MC
 - [ ] Timing-only runtime metrics (no non-timing fields populated) are no longer treated as empty, so the timer is correctly reported.
 
 ### Runtime goal feature enablement in app-server goal RPCs
-- [x] `thread/goal/{get,set,clear}` resolves the current feature-flag state via `ConfigManager` rather than the startup `Config` snapshot, so `/experimental goal` toggled after startup is honored.
-- [x] A test asserts that `thread/goal/get` succeeds after goal feature is enabled post-startup (`codex-rs/app-server/tests/suite/v2/thread_resume.rs` — `thread_goal_get_honors_goal_feature_enabled_after_startup`).
+- [ ] `thread/goal/{get,set,clear}` resolves the current feature-flag state via `ConfigManager` rather than the startup `Config` snapshot, so `/experimental goal` toggled after startup is honored.
+- [ ] A test asserts that `thread/goal/get` succeeds after goal feature is enabled post-startup (`codex-rs/app-server/tests/suite/v2/thread_resume.rs` — `thread_goal_get_honors_goal_feature_enabled_after_startup`).
 
 ### MCP startup completion summaries forwarded through app-server
-- [x] After core emits `McpStartupComplete` and the startup join-set settles, app-server converts the summary into terminal `mcpServer/startupStatus/updated` notifications so the TUI clears "Starting MCP servers ..." even when an individual final update was dropped or filtered.
-- [x] Regression coverage in `codex-rs/tui/src/chatwidget/tests/mcp_startup.rs`.
+- [ ] After core emits `McpStartupComplete` and the startup join-set settles, app-server converts the summary into terminal `mcpServer/startupStatus/updated` notifications so the TUI clears "Starting MCP servers ..." even when an individual final update was dropped or filtered.
+- [ ] Regression coverage in `codex-rs/tui/src/chatwidget/tests/mcp_startup.rs`.
 
 ## How it works
 
@@ -54,7 +54,7 @@ This spec covers a cluster of six independent bug fixes to the app-server and MC
 - `codex-rs/tui/src/chatwidget/tests/mcp_startup.rs` — MCP startup completion forwarding through app-server.
 - `runtime_metrics_summary_is_not_empty_when_only_timing_fields_are_set` — named test not yet found in codebase (test may be planned but not yet written).
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Upstream owns `codex-rs/app-server/src/message_processor.rs`, `codex-rs/app-server/src/bespoke_event_handling.rs`, and the app-server-client transport files heavily. Carry forward as surgical hunks; watch for upstream notification-pipeline refactors and auth-flow changes that may conflict. Risk level: **Medium**.
 

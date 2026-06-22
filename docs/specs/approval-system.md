@@ -27,24 +27,24 @@ those requests, and how no-prompt modes behave. The core contract lives in
 - [ ] Support user-reviewed approvals for `on-request`.
 - [ ] Support LLM-approved approvals as `on-request` with the approval reviewer
   set to the auto-reviewer/guardian path.
-- [x] Show LLM-approved mode as an explicit `/approvals` choice, separate from
+- [ ] Show LLM-approved mode as an explicit `/approvals` choice, separate from
   both `never` and `auto-approve`.
 - [ ] Do not run the LLM-approved reviewer when an action has already been
   approved by a hook, cached approval, or explicit policy decision.
 
 ### Presets and UI
 
-- [x] Provide `/approvals` as a slash command that opens the approval preset
+- [ ] Provide `/approvals` as a slash command that opens the approval preset
   selector.
-- [x] Provide `/sandbox` as a slash command that opens the sandbox/profile
+- [ ] Provide `/sandbox` as a slash command that opens the sandbox/profile
   selector without changing approval behavior.
-- [x] Remove `/permissions` from the slash-command surface so approval behavior
+- [ ] Remove `/permissions` from the slash-command surface so approval behavior
   and sandbox access are not presented as one combined mode.
-- [x] Include at least these user-visible choices in the approval selector:
+- [ ] Include at least these user-visible choices in the approval selector:
   Ask Me, LLM Approved, Never Ask/Deny, and Auto Approve.
-- [x] Include at least these user-visible choices in the sandbox selector:
+- [ ] Include at least these user-visible choices in the sandbox selector:
   Read Only where supported, Default/Workspace Write, and Full Access.
-- [x] Avoid labels that make `never` sound like approval by default.
+- [ ] Avoid labels that make `never` sound like approval by default.
 
 ### Hooks and external approval engines
 
@@ -82,8 +82,8 @@ those requests, and how no-prompt modes behave. The core contract lives in
   rejection semantics.
 - `codex-rs/core/src/tools/runtimes/shell/unix_escalation.rs` — shell
   escalation prompt handling.
-- `codex-rs/core/src/hook_runtime.rs` and `codex-rs/core/src/session/turn.rs`
-  — hook permission-mode compatibility payloads.
+- `codex-rs/core/src/hook_runtime.rs` — hook permission-mode compatibility payloads.
+- `codex-rs/core/src/session/turn.rs` — turn-level hook permission-mode compatibility payloads.
 - `codex-rs/tui/src/slash_command.rs` — `/approvals` and `/sandbox` command
   registration.
 - `codex-rs/tui/src/chatwidget/slash_dispatch.rs` — slash-command dispatch to
@@ -92,8 +92,7 @@ those requests, and how no-prompt modes behave. The core contract lives in
   and selection actions.
 - `/syncthing/Sync/Projects/claude/claude-bash-hook/src/main.rs` — hook-side
   Codex approval-policy compatibility.
-- `/syncthing/Sync/Projects/claude/claude-bash-hook/src/tool_handlers.rs` —
-  hook-side edit-mode decisions for non-Bash tools.
+- `/syncthing/Sync/Projects/claude/claude-bash-hook/src/tool_handlers.rs` — hook-side edit-mode decisions for non-Bash tools.
 
 ## Tests asserting this spec
 
@@ -107,17 +106,16 @@ those requests, and how no-prompt modes behave. The core contract lives in
 ## Known gaps (current cycle)
 
 - [ ] Add or update tests for `auto-approve` vs `never` core behavior.
-- [x] Add or update tests for `/approvals` and the explicit LLM Approved preset.
+- [ ] Add or update tests for `/approvals` and the explicit LLM Approved preset.
 - [ ] Add or update tests proving hook-approved actions skip LLM-approved review.
 - [ ] Regenerate config, app-server, hook, and TUI snapshot fixtures after the
   final approval contract is implemented.
-
-## Rebase risk
-
-**HIGH.** The approval contract spans the core `AskForApproval` wire/config enum, the app-server v2 mirror, CLI approval-policy parsing, the shared approval presets, the orchestrator approval/reviewer/sandbox flow, and the `claude-bash-hook` compatibility layer — all surfaces upstream edits frequently. After a rebase, re-verify the `never` vs `auto-approve` split survives across protocol, config, CLI, app-server, and TUI; that `--dangerously-bypass-approvals-and-sandbox` still maps to `auto-approve` (not `never`); and that hook `allow` decisions still short-circuit both the human prompt and the LLM-approved reviewer. Related: `docs/specs/permission-prompt-tool.md` and `docs/specs/pre-tool-use-rewrites.md`.
 
 ## Out of scope
 
 - Replacing the hook rule engine with Codex-native rule matching.
 - Changing the internal name of the auto-reviewer/guardian subsystem; this spec
   only requires the user-facing approval preset to be understandable.
+- Rebase-risk tracking. Re-verify the approval surfaces listed in
+  `docs/specs/permission-prompt-tool.md` and
+  `docs/specs/pre-tool-use-rewrites.md` during merge planning.

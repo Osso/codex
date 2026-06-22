@@ -14,11 +14,11 @@ belongs in `docs/wiki/systems/subagent-communication.md`.
 
 ### Rendering
 
-- [x] `InterAgentCommunication` JSON blobs embedded in assistant messages are
+- [ ] `InterAgentCommunication` JSON blobs embedded in assistant messages are
   parsed and rendered as a compact `author → recipient` cell instead of raw
   JSON (`pretty_prints_plain_inter_agent_message`,
   `pretty_prints_subagent_notification` in `inter_agent_message.rs`).
-- [x] JSON that is not an `InterAgentCommunication` produces no rendered cell —
+- [ ] JSON that is not an `InterAgentCommunication` produces no rendered cell —
   `pretty_inter_agent_message` returns `None`
   (`returns_none_for_non_communication_json`).
 
@@ -30,7 +30,7 @@ belongs in `docs/wiki/systems/subagent-communication.md`.
 
 ### wait_agent semantics
 
-- [x] `wait_agent` returns immediately with a "No agents available" result when
+- [ ] `wait_agent` returns immediately with a "No agents available" result when
   no descendant agents exist, rather than blocking until timeout
   (`no_agents` branch in `codex-rs/core/src/tools/handlers/multi_agents_v2/wait.rs`).
 - [ ] `wait_agent` reports active descendant status across nested agents (not
@@ -53,13 +53,13 @@ belongs in `docs/wiki/systems/subagent-communication.md`.
   `slot_thread_id_maps_later_slots_to_agents_in_spawn_order` in
   `agent_navigation.rs` assert the state machine, but no named test asserts the
   key-event dispatch path in `app/input.rs`).
-- [x] Closed or `NotLoaded` agent threads are pruned from `/agent` navigation,
+- [ ] Closed or `NotLoaded` agent threads are pruned from `/agent` navigation,
   adjacent-thread cycling, and direct slot shortcuts
   (`remove_drops_thread_from_direct_slots` in `agent_navigation.rs`).
 
 ### Agent-local close
 
-- [x] Pressing Ctrl+D while focused on an agent thread closes that agent and
+- [ ] Pressing Ctrl+D while focused on an agent thread closes that agent and
   returns focus to its parent or the main thread; Ctrl+D on the main thread
   keeps the normal quit behavior (`close_agent_shortcut_matches_ctrl_d` in
   `platform_actions.rs`).
@@ -93,8 +93,7 @@ belongs in `docs/wiki/systems/subagent-communication.md`.
   timeout loop, and reap-on-exit.
 - `codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs` — `spawn_agent`
   handler: task delivery, fork-mode resolution, model/reasoning inheritance.
-- `codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs` —
-  `send_message` / `followup_task` routing between threads.
+- `codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs` — `send_message` / `followup_task` routing between threads.
 - `codex-rs/core/src/session/turn.rs` — turn-boundary and trigger-turn
   propagation consumed by compaction.
 - `codex-rs/core/src/state/session.rs` — session-level thread registry and
@@ -128,7 +127,7 @@ belongs in `docs/wiki/systems/subagent-communication.md`.
 - Snapshot: `collab_agent_transcript.snap` — currently a `.snap.new` on this
   branch; review and accept with `cargo insta review` before rebase.
 
-## Rebase risk
+## Known gaps (current cycle)
 
 Medium. The `inter_agent_message.rs` module is self-contained and should
 survive upstream merges without conflict. `chatwidget.rs` and the
