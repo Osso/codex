@@ -2,6 +2,8 @@
 
 The fork has subtracted ~170K lines of upstream code that the OSS Linux-only fork doesn't ship. Unlike conventional feature flags, these deletions are not expressed as configuration — the code simply does not exist in the fork tree. Each rebase reintroduces all of it because upstream continues to develop these subsystems. Every rebase therefore requires mechanical re-deletion of every item below. See `docs/osso_fork.md` for the full fork-divergence index.
 
+> **AUTHORITY NOTE (2026-06-21):** the per-item commit SHAs below reference a PRE-REBASE fork lineage and are NOT ancestors of the current fork parent (`1a74b0cc7f`) — verified for every cited SHA. Do NOT rely on them (cherry-pick will fail). The authoritative source of "what the fork ships" is the **fork-parent tree state itself** (`git show 1a74b0cc7f:codex-rs/<path>` / `git ls-tree`), not these SHAs and not the prose. Some prose is also aspirational and contradicts the actual fork-parent tree (see `chatgpt`/`otel` below, and the `BUILD.bazel`/`sdk/python` items which the fork only *partially* removed). Reconcile against the tree, not the words.
+
 ## What it must do
 
 ### Build infrastructure removed
@@ -18,12 +20,12 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 - [ ] `realtime-webrtc` crate and voice/audio TUI stay removed. (commit `314426231e`)
 - [ ] `windows-sandbox-rs` crate and `core/src/windows_sandbox*.rs` stay removed. (commits `fb67fde605`, `b6883dda50`)
 - [ ] `lmstudio` crate stays removed. (commit `46627d46a0`)
-- [ ] `chatgpt` crate stays removed. (commit `b0959759a0`)
+- [ ] ~~`chatgpt` crate stays removed.~~ **SPEC STALE:** the fork parent `1a74b0cc7f` KEEPS the `chatgpt` crate (full, as a workspace member) — this was never actually removed in the fork. Not a regression to re-remove; left here only to correct the record. (commit `b0959759a0` not in fork ancestry)
 - [ ] TUI ChatGPT connector listing UI stays removed. (commit `3f2215deff`)
 - [ ] `mcp-server` (Codex-as-MCP-server, inverse of codex-mcp) crate stays removed. (commit `c17284cbdc`)
 - [ ] Feedback upload integration, TUI feedback view, and feedback/upload v2 RPC stay removed. A no-op `codex-feedback` compatibility crate remains in the workspace. (commits `4d5cce1b35`, `59084856f0`)
   - **Decision (user, 2026-06-21):** when a rebase reintroduces the full crate, the fix is to **remove the feedback call sites** (the points in core/tui/app-server that invoke feedback upload/diagnostics) and reduce the crate to inert no-ops. **Do NOT try to preserve upstream's feedback data model** — type fidelity does not matter. Strip callers + crate internals; stub only the minimal surface needed to compile. The goal is zero feedback egress, not API parity with upstream.
-- [ ] `otel` crate stays removed; stub types remain in `core/src/telemetry.rs`. (commit `5d0c63fd45`)
+- [ ] ~~`otel` crate stays removed; stub types remain in `core/src/telemetry.rs`.~~ **SPEC STALE:** the fork parent `1a74b0cc7f` KEEPS the full `otel` crate as a workspace member (the `core/src/telemetry.rs` 3-line stub is also present, but `otel` itself was never removed in the fork). Not a regression to re-remove. (commit `5d0c63fd45` not in fork ancestry)
 - [ ] `cloud-requirements` crate stays removed. (commit `f17766b20e`)
 - [ ] `aws-auth` crate and Amazon Bedrock provider stay removed. (commit `e866b86470`)
 - [ ] `analytics` crate stays gutted in-place to no-ops. (commit `f2e7ab2a46`)
