@@ -3100,23 +3100,135 @@ async fn multi_agent_v2_wait_agent_rejects_timeout_below_configured_min() {
     );
 }
 
-#[tokio::test]
-async fn multi_agent_v2_wait_agent_accepts_explicit_timeout_at_configured_min() {
-    let (session, mut turn) = make_session_and_context().await;
+/// Build a session + turn with MultiAgentV2 enabled, the given wait-timeout
+/// bounds, and one live spawned descendant ("worker"). wait_agent needs a live
+/// descendant to exercise the timeout path; with none it short-circuits to
+/// `no_agents`.
+async fn wait_session_with_live_worker(
+    min_wait_timeout_ms: i64,
+    max_wait_timeout_ms: i64,
+    default_wait_timeout_ms: i64,
+) -> (
+    ThreadManager,
+    Arc<crate::session::session::Session>,
+    Arc<TurnContext>,
+) {
+    let (mut session, mut turn) = make_session_and_context().await;
+    let manager = thread_manager();
+    let root = manager
+        .start_thread((*turn.config).clone())
+        .await
+        .expect("root thread should start");
+    session.services.agent_control = manager.agent_control();
+    session.thread_id = root.thread_id;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
-    config.multi_agent_v2.min_wait_timeout_ms = 1;
-    config.multi_agent_v2.max_wait_timeout_ms = 1_000;
-    config.multi_agent_v2.default_wait_timeout_ms = 50;
+    config.multi_agent_v2.min_wait_timeout_ms = min_wait_timeout_ms;
+    config.multi_agent_v2.max_wait_timeout_ms = max_wait_timeout_ms;
+    config.multi_agent_v2.default_wait_timeout_ms = default_wait_timeout_ms;
+    set_turn_config(&mut turn, config);
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    SpawnAgentHandlerV2::default()
+        .handle(invocation(
+            session.clone(),
+            turn.clone(),
+            "spawn_agent",
+            function_payload(json!({
+                "message": "boot worker",
+                "task_name": "worker"
+            })),
+        ))
+        .await
+        .expect("spawn worker");
+    // Materialize the spawned worker as a live descendant so wait_agent's
+    // descendant scan finds it (matches the manual setup other wait tests use).
+    let agent_id = session
+        .services
+        .agent_control
+        .resolve_agent_reference(session.thread_id, &turn.session_source, "worker")
+        .await
+        .expect("worker should resolve");
+    session
+        .services
+        .agent_control
+        .get_agent_metadata(agent_id)
+        .expect("worker metadata")
+        .agent_path
+        .expect("worker path");
+    // Let the spawned worker task make progress so its live spawn edge is
+    // registered before wait_agent scans for descendants.
+    session
+        .services
+        .agent_control
+        .register_session_root(session.thread_id, turn.parent_thread_id);
+    for _ in 0..200 {
+        let subtree = session
+            .services
+            .agent_control
+            .list_live_agent_subtree_thread_ids(session.thread_id)
+            .await
+            .unwrap_or_default();
+        if subtree.iter().any(|id| *id != session.thread_id) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    (manager, session, turn)
+}
+
+#[tokio::test]
+async fn multi_agent_v2_wait_agent_returns_no_agents_when_no_descendants() {
+    let (mut session, mut turn) = make_session_and_context().await;
+    let manager = thread_manager();
+    let root = manager
+        .start_thread((*turn.config).clone())
+        .await
+        .expect("root thread should start");
+    session.services.agent_control = manager.agent_control();
+    session.thread_id = root.thread_id;
+    let mut config = (*turn.config).clone();
+    config
+        .features
+        .enable(Feature::MultiAgentV2)
+        .expect("test config should allow feature update");
     set_turn_config(&mut turn, config);
 
+    // No descendants spawned: wait_agent must short-circuit immediately
+    // (returning no_agents) rather than subscribe and wait.
     let output = WaitAgentHandlerV2::default()
         .handle(invocation(
             Arc::new(session),
             Arc::new(turn),
+            "wait_agent",
+            function_payload(json!({})),
+        ))
+        .await
+        .expect("wait_agent should succeed");
+    let (content, _success) = expect_text_output(output);
+    let result: crate::tools::handlers::multi_agents_v2::wait::WaitAgentResult =
+        serde_json::from_str(&content).expect("wait_agent result should be json");
+    assert_eq!(
+        result,
+        crate::tools::handlers::multi_agents_v2::wait::WaitAgentResult {
+            message: "No live agents to wait for.".to_string(),
+            timed_out: false,
+        }
+    );
+    drop(manager);
+}
+
+#[tokio::test]
+async fn multi_agent_v2_wait_agent_accepts_explicit_timeout_at_configured_min() {
+    let (_manager, session, turn) = wait_session_with_live_worker(1, 1_000, 50).await;
+
+    let output = WaitAgentHandlerV2::default()
+        .handle(invocation(
+            session,
+            turn,
             "wait_agent",
             function_payload(json!({"timeout_ms": 1})),
         ))
@@ -3137,18 +3249,7 @@ async fn multi_agent_v2_wait_agent_accepts_explicit_timeout_at_configured_min() 
 
 #[tokio::test]
 async fn multi_agent_v2_wait_agent_uses_configured_default_timeout() {
-    let (session, mut turn) = make_session_and_context().await;
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    config.multi_agent_v2.min_wait_timeout_ms = 1;
-    config.multi_agent_v2.max_wait_timeout_ms = 1_000;
-    config.multi_agent_v2.default_wait_timeout_ms = 50;
-    set_turn_config(&mut turn, config);
-    let session = Arc::new(session);
-    let turn = Arc::new(turn);
+    let (_manager, session, turn) = wait_session_with_live_worker(1, 1_000, 50).await;
 
     let early = timeout(
         Duration::from_millis(/*millis*/ 20),
@@ -3192,18 +3293,7 @@ async fn multi_agent_v2_wait_agent_uses_configured_default_timeout() {
 
 #[tokio::test]
 async fn multi_agent_v2_wait_agent_allows_zero_configured_timeout() {
-    let (session, mut turn) = make_session_and_context().await;
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    config.multi_agent_v2.min_wait_timeout_ms = 0;
-    config.multi_agent_v2.max_wait_timeout_ms = 0;
-    config.multi_agent_v2.default_wait_timeout_ms = 0;
-    set_turn_config(&mut turn, config);
-    let session = Arc::new(session);
-    let turn = Arc::new(turn);
+    let (_manager, session, turn) = wait_session_with_live_worker(0, 0, 0).await;
 
     let output = timeout(
         Duration::from_secs(/*secs*/ 1),
@@ -3262,21 +3352,12 @@ async fn multi_agent_v2_wait_agent_rejects_timeout_above_configured_max() {
 
 #[tokio::test]
 async fn multi_agent_v2_wait_agent_accepts_explicit_timeout_at_configured_max() {
-    let (session, mut turn) = make_session_and_context().await;
-    let mut config = (*turn.config).clone();
-    config
-        .features
-        .enable(Feature::MultiAgentV2)
-        .expect("test config should allow feature update");
-    config.multi_agent_v2.min_wait_timeout_ms = 1;
-    config.multi_agent_v2.max_wait_timeout_ms = 1;
-    config.multi_agent_v2.default_wait_timeout_ms = 1;
-    set_turn_config(&mut turn, config);
+    let (_manager, session, turn) = wait_session_with_live_worker(1, 1, 1).await;
 
     let output = WaitAgentHandlerV2::default()
         .handle(invocation(
-            Arc::new(session),
-            Arc::new(turn),
+            session,
+            turn,
             "wait_agent",
             function_payload(json!({"timeout_ms": 1})),
         ))
