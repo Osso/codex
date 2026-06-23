@@ -74,12 +74,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 pub use token_usage::TokenUsage;
-use tracing::Level;
 use tracing::error;
 use tracing::warn;
 use tracing_appender::non_blocking;
 use tracing_subscriber::EnvFilter;
-use tracing_subscriber::filter::Targets;
 use tracing_subscriber::prelude::*;
 use url::Url;
 use uuid::Uuid;
@@ -1252,7 +1250,7 @@ pub async fn run_main(
     let log_db = state_db.clone().map(log_db::start);
     let log_db_layer = log_db
         .clone()
-        .map(|layer| layer.with_filter(Targets::new().with_default(Level::TRACE)));
+        .map(|layer| layer.with_filter(tui_log_env_filter()));
 
     let _ = tracing_subscriber::registry()
         .with(tui_file_layer)
@@ -1944,6 +1942,15 @@ fn resolve_cli_permission_overrides(
     (sandbox_mode, approval_policy)
 }
 
+fn tui_log_env_filter() -> EnvFilter {
+    EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(default_tui_log_filter_directive()))
+}
+
+fn default_tui_log_filter_directive() -> &'static str {
+    "codex_core=info,codex_tui=info,codex_rmcp_client=info"
+}
+
 async fn load_config_or_exit_with_fallback_cwd(
     cli_kv_overrides: Vec<(String, toml::Value)>,
     overrides: ConfigOverrides,
@@ -2097,6 +2104,13 @@ mod tests {
     use serial_test::serial;
     use std::path::Path;
     use tempfile::TempDir;
+
+    #[test]
+    fn default_tui_sqlite_log_filter_does_not_capture_trace_logs() {
+        let directive = default_tui_log_filter_directive();
+
+        assert!(!directive.contains("trace"));
+    }
 
     #[test]
     fn dangerous_bypass_only_overrides_sandbox_mode() {
