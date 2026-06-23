@@ -3093,16 +3093,20 @@ mod tests {
     }
 
     #[test]
-    fn dangerous_bypass_conflicts_with_approval_policy() {
-        let err = MultitoolCli::try_parse_from([
+    fn dangerous_bypass_preserves_explicit_approval_policy() {
+        let cli = MultitoolCli::try_parse_from([
             "codex",
             "--dangerously-bypass-approvals-and-sandbox",
             "--ask-for-approval",
             "on-request",
         ])
-        .expect_err("conflicting permission flags should be rejected");
+        .expect("parse should succeed");
 
-        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        assert!(cli.interactive.dangerously_bypass_approvals_and_sandbox);
+        assert_matches!(
+            cli.interactive.approval_policy,
+            Some(codex_utils_cli::ApprovalModeCliArg::OnRequest)
+        );
     }
 
     #[test]

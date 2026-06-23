@@ -21,7 +21,8 @@ those requests, and how no-prompt modes behave. The core contract lives in
   `approval_policy_auto_approve_loads_from_config`,
   `status_permissions_workspace_never_shows_never_label`,
   `status_permissions_workspace_auto_approve_shows_auto_approve_label`).
-- [x] Map `--dangerously-bypass-approvals-and-sandbox` to `auto-approve` plus disabled sandbox/full access, not to `never`; resume parsing preserves the bypass flag (`dangerous_bypass_maps_to_auto_approve_and_danger_full_access`, `resume_merges_dangerously_bypass_flag`).
+- [x] Map `--dangerously-bypass-approvals-and-sandbox` to disabled
+  sandbox/full access only; it must not change the configured approval mode.
 
 ### Approval reviewers
 
@@ -60,6 +61,23 @@ those requests, and how no-prompt modes behave. The core contract lives in
   `approvals_selection_popup_snapshot_windows_degraded_sandbox`).
 - [x] Avoid labels that make `never` sound like approval by default (`status_permissions_workspace_never_shows_never_label`, `approvals_selection_popup_snapshot`).
 
+### Approval and sandbox matrix
+
+For shell actions that need permissions beyond the active sandbox, Codex must
+take this decision:
+
+| `/sandbox` mode | `/approvals` Ask Me | `/approvals` LLM Approved | `/approvals` Never Ask/Deny | `/approvals` Auto Approve |
+| --- | --- | --- | --- | --- |
+| Read Only | Ask user. | Ask LLM reviewer. | Reject without prompting. | Run as approved. |
+| Default/Workspace Write | Ask user. | Ask LLM reviewer. | Reject without prompting. | Run as approved. |
+| Full Access | Run; no sandbox escalation is needed. | Run; no sandbox escalation is needed. | Run; no sandbox escalation is needed. | Run; no sandbox escalation is needed. |
+
+- [x] Test the full matrix above in core sandbox approval tests.
+- [x] Test that the LLM Approved selector maps to the same core approval
+  requirement as Ask Me while setting the auto-reviewer.
+- [x] Test that `--dangerously-bypass-approvals-and-sandbox` only changes the
+  sandbox decision to Full Access and does not change `/approvals`.
+
 ### Hooks and external approval engines
 
 - [x] Preserve hook decision parsing for allow, ask, and deny outcomes before Codex prompts (`permission_decision_allow_without_updated_input_grants_approval`, `permission_decision_ask_continues_with_approval_required`, `permission_decision_deny_blocks_processing`).
@@ -67,6 +85,9 @@ those requests, and how no-prompt modes behave. The core contract lives in
   human or run the LLM-approved reviewer again (`pre_tool_use_approved_skip_does_not_run_llm_reviewer`).
 - [x] Ensure hook compatibility never maps Codex `never` to Claude `bypassPermissions` (`test_never_policy_does_not_enable_bypass_permission_mode` in `/syncthing/Sync/Projects/claude/claude-bash-hook/src/access_mode_tests.rs`).
 - [x] Allow hook compatibility to map Codex `auto-approve` to `bypassPermissions` (`test_auto_approve_policy_enables_bypass_permission_mode` in `/syncthing/Sync/Projects/claude/claude-bash-hook/src/access_mode_tests.rs`).
+- [x] Treat Bash hook passthrough as "defer to Codex approval": Ask Me and LLM
+  Approved require approval, Never Ask/Deny rejects, and Auto Approve runs
+  without prompting.
 
 ## How it works
 
@@ -89,6 +110,9 @@ those requests, and how no-prompt modes behave. The core contract lives in
   sandbox attempt, and retry flow.
 - `codex-rs/core/src/tools/sandboxing.rs` — approval requirement model and
   pre-tool hook approval application.
+- `codex-rs/core/src/hook_runtime.rs` and `codex-rs/core/src/session/turn.rs`
+  — hook permission-mode compatibility decisions, including Bash passthrough
+  handling.
 - `codex-rs/core/src/exec_policy.rs` — command policy decisions and prompt
   rejection semantics.
 - `codex-rs/core/src/tools/runtimes/shell/unix_escalation.rs` — shell
