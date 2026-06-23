@@ -293,7 +293,7 @@ impl App {
                 self.apply_backtrack_selection(tui, selection);
             }
             AppEvent::CancelBacktrackSelection => {
-                self.reset_backtrack_state();
+                self.cancel_backtrack_selection();
                 tui.frame_requester().schedule_frame();
             }
             AppEvent::StartCommitAnimation => {
@@ -420,8 +420,8 @@ impl App {
             AppEvent::OpenUrlInBrowser { url } => {
                 self.open_url_in_browser(url);
             }
-            AppEvent::RefreshConnectors { .. } => {
-                // Connector listing UI removed; refresh requests are no-ops.
+            AppEvent::RefreshConnectors { force_refetch } => {
+                self.chat_widget.refresh_connectors(force_refetch);
             }
             AppEvent::OpenDesktopThread { thread_id } => {
                 self.open_desktop_thread(thread_id);
@@ -1785,6 +1785,9 @@ impl App {
             }
             AppEvent::OpenAgentPicker => {
                 self.open_agent_picker(app_server).await;
+            }
+            AppEvent::ShowAgentsList { non_final_only } => {
+                self.show_agents_list(non_final_only);
             }
             AppEvent::SelectAgentThread(thread_id) => {
                 self.select_agent_thread_and_discard_side(tui, app_server, thread_id)

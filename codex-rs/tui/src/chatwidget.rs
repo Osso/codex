@@ -159,9 +159,7 @@ use codex_protocol::plan_tool::StepStatus as UpdatePlanItemStatus;
 use codex_protocol::request_permissions::RequestPermissionsEvent;
 use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::TextElement;
-use codex_terminal_detection::Multiplexer;
 use codex_terminal_detection::TerminalInfo;
-use codex_terminal_detection::TerminalName;
 use codex_terminal_detection::terminal_info;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cli::resume_hint;
@@ -203,44 +201,17 @@ const MEMORIES_ENABLE_NOTICE: &str = "Memories will be enabled in the next sessi
 const PLAN_MODE_REASONING_SCOPE_TITLE: &str = "Apply reasoning change";
 const PLAN_MODE_REASONING_SCOPE_PLAN_ONLY: &str = "Apply to Plan mode override";
 const PLAN_MODE_REASONING_SCOPE_ALL_MODES: &str = "Apply to global default and Plan mode override";
-const CONNECTORS_SELECTION_VIEW_ID: &str = "connectors-selection";
 const PET_SELECTION_LOADING_VIEW_ID: &str = "pet-selection-loading";
 const AMBIENT_PET_WRAP_GAP_COLUMNS: u16 = 2;
 const TUI_STUB_MESSAGE: &str = "Not available in TUI yet.";
 
 /// Choose the keybinding used to edit the most-recently queued message.
 ///
-/// Apple Terminal, Warp, and VSCode integrated terminals intercept or silently
-/// swallow Alt+Up, and tmux does not reliably pass that chord through. We fall
-/// back to Shift+Left for those environments while keeping the more discoverable
-/// Alt+Up everywhere else.
-///
-/// The match is exhaustive so that adding a new `TerminalName` variant forces
-/// an explicit decision about which binding that terminal should use.
-fn queued_message_edit_binding_for_terminal(terminal_info: TerminalInfo) -> KeyBinding {
-    if matches!(
-        terminal_info.multiplexer.as_ref(),
-        Some(Multiplexer::Tmux { .. })
-    ) {
-        return key_hint::shift(KeyCode::Left);
-    }
-
-    match terminal_info.name {
-        TerminalName::AppleTerminal | TerminalName::WarpTerminal | TerminalName::VsCode => {
-            key_hint::shift(KeyCode::Left)
-        }
-        TerminalName::Ghostty
-        | TerminalName::Iterm2
-        | TerminalName::WezTerm
-        | TerminalName::Kitty
-        | TerminalName::Alacritty
-        | TerminalName::Konsole
-        | TerminalName::GnomeTerminal
-        | TerminalName::Vte
-        | TerminalName::WindowsTerminal
-        | TerminalName::Dumb
-        | TerminalName::Unknown => key_hint::alt(KeyCode::Up),
-    }
+/// Plain Up is shared with composer history. Queued messages take priority when
+/// present, so the same easy-to-reach key edits the queued turn instead of
+/// walking older composer history.
+fn queued_message_edit_binding_for_terminal(_terminal_info: TerminalInfo) -> KeyBinding {
+    key_hint::plain(KeyCode::Up)
 }
 
 fn queued_message_edit_hint_binding(
@@ -260,6 +231,7 @@ fn normalize_thread_name(name: &str) -> Option<String> {
 }
 
 use crate::app_event::AppEvent;
+use crate::app_event::ConnectorsSnapshot;
 use crate::app_event::ExitMode;
 use crate::app_event::PermissionProfileSelection;
 use crate::app_event::RateLimitRefreshOrigin;
@@ -327,9 +299,7 @@ use crate::status_indicator_widget::StatusDetailsCapitalization;
 use crate::text_formatting::truncate_text;
 use crate::tui::FrameRequester;
 mod command_lifecycle;
-mod connectors;
 mod constructor;
-use self::connectors::ConnectorsState;
 mod exec_state;
 use self::exec_state::RunningCommand;
 use self::exec_state::UnifiedExecProcessSummary;
@@ -470,8 +440,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const USER_SHELL_COMMAND_HELP_TITLE: &str = "Prefix a command with ! to run it locally";
 const USER_SHELL_COMMAND_HELP_HINT: &str = "Example: !ls";
-const ASK_FOR_APPROVAL_LABEL: &str = "Ask for approval";
-const APPROVE_FOR_ME_LABEL: &str = "Approve for me";
+const ASK_FOR_APPROVAL_LABEL: &str = "Ask Me";
+const APPROVE_FOR_ME_LABEL: &str = "LLM Approved";
 const AUTO_REVIEW_DESCRIPTION: &str = "Only ask for actions detected as potentially unsafe.";
 const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_STATUS_LINE_ITEMS: [&str; 2] = ["model-with-reasoning", "current-dir"];
@@ -604,7 +574,6 @@ pub(crate) struct ChatWidget {
     mcp_startup_pending_next_round: HashMap<String, McpStartupStatus>,
     /// Tracks whether the buffered next round has seen any `Starting` update yet.
     mcp_startup_pending_next_round_saw_starting: bool,
-    connectors: ConnectorsState,
     ide_context: IdeContextState,
     plugins_cache: PluginsCacheState,
     plugins_fetch_state: PluginListFetchState,
@@ -917,6 +886,25 @@ fn token_usage_info_from_app_server(token_usage: ThreadTokenUsage) -> TokenUsage
 }
 
 impl ChatWidget {
+    pub(crate) fn refresh_connectors(&mut self, _force_refetch: bool) {}
+
+    pub(super) fn prefetch_connectors(&mut self) {}
+
+    pub(super) fn connectors_enabled(&self) -> bool {
+        false
+    }
+
+    pub(super) fn connectors_for_mentions(&self) -> Option<&[AppInfo]> {
+        None
+    }
+
+    pub(crate) fn on_connectors_loaded(
+        &mut self,
+        _result: Result<ConnectorsSnapshot, String>,
+        _is_final: bool,
+    ) {
+    }
+
     /// Stores or overwrites the cached nickname and role for a collab agent thread.
     ///
     /// Called by `App::upsert_agent_picker_thread` and `App::replace_chat_widget` to keep the
@@ -2027,8 +2015,7 @@ fn running_collab_agents_label(agents: &HashMap<ThreadId, AgentMetadata>) -> Str
         .iter()
         .map(|(thread_id, metadata)| (thread_id.to_string(), metadata))
         .collect::<Vec<_>>();
-    agents_by_thread_id
-        .sort_by(|(l, _), (r, _)| l.cmp(r));
+    agents_by_thread_id.sort_by(|(l, _), (r, _)| l.cmp(r));
 
     let mut labels = Vec::new();
     let mut anonymous_agents = 0usize;
@@ -2178,7 +2165,10 @@ impl ChatWidget {
     #[cfg(test)]
     fn replay_initial_messages(&mut self, events: Vec<codex_protocol::protocol::EventMsg>) {
         for msg in events {
-            if matches!(msg, codex_protocol::protocol::EventMsg::SessionConfigured(_)) {
+            if matches!(
+                msg,
+                codex_protocol::protocol::EventMsg::SessionConfigured(_)
+            ) {
                 continue;
             }
             self.dispatch_event_msg(None, msg, Some(ReplayKind::ResumeInitialMessages));
@@ -2240,6 +2230,8 @@ impl ChatWidget {
             EventMsg::Warning(WarningEvent { message })
             | EventMsg::GuardianWarning(WarningEvent { message }) => self.on_warning(message),
             EventMsg::Error(ErrorEvent { message, .. }) => self.on_error(message),
+            EventMsg::McpStartupUpdate(event) => self.on_core_mcp_startup_update(event),
+            EventMsg::McpStartupComplete(event) => self.on_core_mcp_startup_complete(event),
             EventMsg::ItemCompleted(event) => {
                 if let codex_protocol::items::TurnItem::Plan(plan_item) = &event.item {
                     self.on_plan_item_completed(plan_item.text.clone());
@@ -2254,51 +2246,6 @@ impl ChatWidget {
         if !from_replay && self.turn_lifecycle.agent_turn_running {
             self.refresh_runtime_metrics();
         }
-    }
-
-    pub(crate) fn open_collaboration_modes_popup(&mut self) {
-        let presets = collaboration_modes::presets_for_tui(self.model_catalog.as_ref());
-        if presets.is_empty() {
-            self.add_info_message(
-                "No collaboration modes are available right now.".to_string(),
-                /*hint*/ None,
-            );
-            return;
-        }
-
-        let current_kind = self
-            .active_collaboration_mask
-            .as_ref()
-            .and_then(|mask| mask.mode)
-            .or_else(|| {
-                collaboration_modes::default_mask(self.model_catalog.as_ref())
-                    .and_then(|mask| mask.mode)
-            });
-        let items: Vec<SelectionItem> = presets
-            .into_iter()
-            .map(|mask| {
-                let name = mask.name.clone();
-                let is_current = current_kind == mask.mode;
-                let actions: Vec<SelectionAction> = vec![Box::new(move |tx| {
-                    tx.send(AppEvent::UpdateCollaborationMode(mask.clone()));
-                })];
-                SelectionItem {
-                    name,
-                    is_current,
-                    actions,
-                    dismiss_on_select: true,
-                    ..Default::default()
-                }
-            })
-            .collect();
-
-        self.bottom_pane.show_selection_view(SelectionViewParams {
-            title: Some("Select Collaboration Mode".to_string()),
-            subtitle: Some("Pick a collaboration preset.".to_string()),
-            footer_hint: Some(standard_popup_hint_line()),
-            items,
-            ..Default::default()
-        });
     }
 
     pub(crate) fn open_sandbox_popup(&mut self) {
@@ -2417,7 +2364,7 @@ impl ChatWidget {
                 name: base_name,
                 description: base_description,
                 is_current: Self::permission_profile_matches_current(
-                    &current_permission_profile,
+                    current_permission_profile,
                     self.config.cwd.as_path(),
                     &preset,
                 ),

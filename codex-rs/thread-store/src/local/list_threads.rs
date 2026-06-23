@@ -269,6 +269,10 @@ fn should_return_state_db_page(
 }
 
 #[cfg(test)]
+#[path = "list_threads_sqlite_tests.rs"]
+mod sqlite_tests;
+
+#[cfg(test)]
 mod tests {
     use chrono::Utc;
     use codex_protocol::ThreadId;
@@ -421,7 +425,7 @@ mod tests {
         builder.cli_version = Some("test_version".to_string());
         let mut metadata = builder.build(config.default_model_provider_id.as_str());
         metadata.first_user_message = Some("stable first message".to_string());
-        metadata.preview = metadata.first_user_message.clone();
+        metadata.preview = Some("sqlite preview text".to_string());
         runtime
             .upsert_thread(&metadata)
             .await
@@ -450,6 +454,7 @@ mod tests {
             page.items[0].first_user_message.as_deref(),
             Some("stable first message")
         );
+        assert_eq!(page.items[0].preview, "sqlite preview text");
     }
 
     #[tokio::test]

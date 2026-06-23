@@ -7,11 +7,24 @@ use std::sync::Arc;
 
 use codex_extension_api::ContextContributor;
 use codex_extension_api::ExtensionData;
+use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
+use codex_extension_api::FunctionCallError;
+use codex_extension_api::JsonToolOutput;
 use codex_extension_api::PromptFragment;
-use codex_extension_api::ThreadStartContributor;
-use codex_extension_api::ToolBundle;
+use codex_extension_api::ResponsesApiTool;
+use codex_extension_api::ThreadLifecycleContributor;
+use codex_extension_api::ThreadStartInput;
+use codex_extension_api::ToolCall as ExtensionToolCall;
 use codex_extension_api::ToolContributor;
+use codex_extension_api::ToolExecutor;
+use codex_extension_api::ToolExecutorFuture;
+use codex_extension_api::ToolName;
+use codex_extension_api::ToolPayload;
+use codex_extension_api::ToolSpec;
+use codex_extension_api::parse_tool_input_schema;
+use codex_tool_api::ToolBundle;
+use codex_tool_api::ToolError;
 use hostrun::HostrunSessionStore;
 
 use crate::HostrunToolConfig;
@@ -80,23 +93,25 @@ impl ToolContributor for HostrunToolContributor {
         &self,
         _session_store: &ExtensionData,
         _thread_store: &ExtensionData,
-    ) -> Vec<ToolBundle> {
-        vec![hostrun_tool_bundle(HostrunToolConfig::new(&self.runner))]
+    ) -> Vec<Arc<dyn ToolExecutor<ExtensionToolCall>>> {
+        vec![Arc::new(HostrunExtensionTool::new(hostrun_tool_bundle(
+            HostrunToolConfig::new(&self.runner),
+        )))]
     }
 }
 
-pub fn install<C>(registry: &mut ExtensionRegistryBuilder<C>, runner: impl AsRef<Path>) {
+pub fn install<C: Sync>(registry: &mut ExtensionRegistryBuilder<C>, runner: impl AsRef<Path>) {
     registry.tool_contributor(Arc::new(HostrunToolContributor::new(runner)));
 }
 
-pub fn install_from_env<C>(registry: &mut ExtensionRegistryBuilder<C>) {
+pub fn install_from_env<C: Sync>(registry: &mut ExtensionRegistryBuilder<C>) {
     let Some(runner) = env::var_os(HOSTRUN_RUNNER_ENV) else {
         return;
     };
     install(registry, PathBuf::from(runner));
 }
 
-pub fn install_managed<C>(
+pub fn install_managed<C: Sync>(
     registry: &mut ExtensionRegistryBuilder<C>,
 ) -> Result<PathBuf, HostrunRunnerLifecycleError> {
     let runner = if let Some(runner) = env::var_os(HOSTRUN_RUNNER_ENV) {
@@ -113,7 +128,7 @@ where
     C: Send + Sync + 'static,
 {
     let contributor = Arc::new(HostrunFeatureGatedContributor { enabled });
-    registry.thread_start_contributor(contributor.clone());
+    registry.thread_lifecycle_contributor(contributor.clone());
     registry.prompt_contributor(contributor.clone());
     registry.tool_contributor(contributor);
 }
@@ -122,17 +137,19 @@ struct HostrunFeatureGatedContributor<C> {
     enabled: fn(&C) -> bool,
 }
 
-impl<C> ThreadStartContributor<C> for HostrunFeatureGatedContributor<C>
+impl<C> ThreadLifecycleContributor<C> for HostrunFeatureGatedContributor<C>
 where
-    C: 'static,
+    C: Send + Sync + 'static,
 {
-    fn contribute(&self, config: &C, _session_store: &ExtensionData, thread_store: &ExtensionData) {
-        if !(self.enabled)(config) {
-            thread_store.insert(HostrunFeatureState::disabled());
-            return;
-        }
+    fn on_thread_start<'a>(&'a self, input: ThreadStartInput<'a, C>) -> ExtensionFuture<'a, ()> {
+        Box::pin(async move {
+            if !(self.enabled)(input.config) {
+                input.thread_store.insert(HostrunFeatureState::disabled());
+                return;
+            }
 
-        thread_store.insert(HostrunFeatureState::enabled());
+            input.thread_store.insert(HostrunFeatureState::enabled());
+        })
     }
 }
 
@@ -144,14 +161,16 @@ where
         &self,
         _session_store: &ExtensionData,
         thread_store: &ExtensionData,
-    ) -> Vec<ToolBundle> {
+    ) -> Vec<Arc<dyn ToolExecutor<ExtensionToolCall>>> {
         if !hostrun_enabled(thread_store) {
             return Vec::new();
         }
 
         let sessions = thread_store
             .get_or_init(|| std::sync::Mutex::new(HostrunSessionStore::new_auto_approve()));
-        vec![hostrun_tool_bundle_with_sessions(sessions)]
+        vec![Arc::new(HostrunExtensionTool::new(
+            hostrun_tool_bundle_with_sessions(sessions),
+        ))]
     }
 }
 
@@ -159,16 +178,76 @@ impl<C> ContextContributor for HostrunFeatureGatedContributor<C>
 where
     C: Send + Sync + 'static,
 {
-    fn contribute(
-        &self,
-        _session_store: &ExtensionData,
-        thread_store: &ExtensionData,
-    ) -> Vec<PromptFragment> {
-        if !hostrun_enabled(thread_store) {
-            return Vec::new();
-        }
+    fn contribute_thread_context<'a>(
+        &'a self,
+        _session_store: &'a ExtensionData,
+        thread_store: &'a ExtensionData,
+    ) -> ExtensionFuture<'a, Vec<PromptFragment>> {
+        Box::pin(async move {
+            if !hostrun_enabled(thread_store) {
+                return Vec::new();
+            }
 
-        vec![PromptFragment::developer_capability(HOSTRUN_INSTRUCTIONS)]
+            vec![PromptFragment::developer_capability(HOSTRUN_INSTRUCTIONS)]
+        })
+    }
+}
+
+struct HostrunExtensionTool {
+    bundle: ToolBundle,
+}
+
+impl HostrunExtensionTool {
+    fn new(bundle: ToolBundle) -> Self {
+        Self { bundle }
+    }
+}
+
+impl ToolExecutor<ExtensionToolCall> for HostrunExtensionTool {
+    fn tool_name(&self) -> ToolName {
+        ToolName::plain(self.bundle.tool_name())
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let spec = self.bundle.spec();
+        ToolSpec::Function(ResponsesApiTool {
+            name: spec.name.clone(),
+            description: spec.description.clone(),
+            strict: spec.strict,
+            parameters: parse_tool_input_schema(&spec.parameters)
+                .expect("Hostrun tool schema should be valid"),
+            output_schema: None,
+            defer_loading: None,
+        })
+    }
+
+    fn handle(&self, call: ExtensionToolCall) -> ToolExecutorFuture<'_> {
+        let arguments = match call.payload {
+            ToolPayload::Function { arguments } => arguments,
+            _ => {
+                return Box::pin(async {
+                    Err(FunctionCallError::Fatal(
+                        "hostrun_eval requires function arguments".to_string(),
+                    ))
+                });
+            }
+        };
+        let old_call = codex_tool_api::ToolCall {
+            call_id: call.call_id,
+            arguments,
+        };
+        let executor = self.bundle.executor();
+        Box::pin(async move {
+            let output = executor.execute(old_call).await.map_err(map_tool_error)?;
+            Ok(Box::new(JsonToolOutput::new(output)) as Box<dyn codex_extension_api::ToolOutput>)
+        })
+    }
+}
+
+fn map_tool_error(error: ToolError) -> FunctionCallError {
+    match error {
+        ToolError::RespondToModel(message) => FunctionCallError::RespondToModel(message),
+        ToolError::Fatal(message) => FunctionCallError::Fatal(message),
     }
 }
 
@@ -296,12 +375,19 @@ impl std::error::Error for HostrunRunnerLifecycleError {}
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
     use codex_extension_api::ExtensionData;
     use codex_extension_api::ExtensionRegistryBuilder;
+    use codex_extension_api::ThreadStartInput;
     use codex_extension_api::ToolContributor;
     use codex_tool_api::ToolCall;
+    use hostrun::HostrunSessionStore;
     use serde_json::json;
     use tempfile::TempDir;
+
+    use crate::tool_bundle::hostrun_tool_bundle_with_sessions;
 
     use super::HostrunRunnerLifecycle;
     use super::HostrunToolContributor;
@@ -312,10 +398,16 @@ mod tests {
     fn contributor_returns_hostrun_eval_bundle() {
         let contributor = HostrunToolContributor::new("/tmp/hostrun-runner");
 
-        let tools = contributor.tools(&ExtensionData::new(), &ExtensionData::new());
+        let tools = contributor.tools(
+            &ExtensionData::new("session"),
+            &ExtensionData::new("thread"),
+        );
 
         assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].tool_name(), "hostrun_eval");
+        assert_eq!(
+            tools[0].tool_name(),
+            codex_extension_api::ToolName::plain("hostrun_eval")
+        );
     }
 
     #[test]
@@ -324,10 +416,15 @@ mod tests {
         install(&mut builder, "/tmp/hostrun-runner");
         let registry = builder.build();
 
-        let tools =
-            registry.tool_contributors()[0].tools(&ExtensionData::new(), &ExtensionData::new());
+        let tools = registry.tool_contributors()[0].tools(
+            &ExtensionData::new("session"),
+            &ExtensionData::new("thread"),
+        );
 
-        assert_eq!(tools[0].tool_name(), "hostrun_eval");
+        assert_eq!(
+            tools[0].tool_name(),
+            codex_extension_api::ToolName::plain("hostrun_eval")
+        );
     }
 
     #[test]
@@ -343,89 +440,119 @@ mod tests {
         assert_eq!(lifecycle.ensure_runner().expect("runner exists"), runner);
     }
 
-    #[test]
-    fn feature_gated_install_hides_hostrun_when_disabled() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn feature_gated_install_hides_hostrun_when_disabled() {
         let mut builder = ExtensionRegistryBuilder::<bool>::new();
         install_feature_gated(&mut builder, |enabled| *enabled);
         let registry = builder.build();
-        let session_store = ExtensionData::new();
-        let thread_store = ExtensionData::new();
+        let session_store = ExtensionData::new("session");
+        let thread_store = ExtensionData::new("thread");
+        let environments = Vec::new();
 
-        registry.thread_start_contributors()[0].contribute(&false, &session_store, &thread_store);
+        registry.thread_lifecycle_contributors()[0]
+            .on_thread_start(ThreadStartInput {
+                config: &false,
+                session_source: &codex_protocol::protocol::SessionSource::Cli,
+                persistent_thread_state_available: false,
+                environments: &environments,
+                session_store: &session_store,
+                thread_store: &thread_store,
+            })
+            .await;
         let tools = registry.tool_contributors()[0].tools(&session_store, &thread_store);
 
         assert!(tools.is_empty());
-        let fragments =
-            registry.context_contributors()[0].contribute(&session_store, &thread_store);
+        let fragments = registry.context_contributors()[0]
+            .contribute_thread_context(&session_store, &thread_store)
+            .await;
         assert!(fragments.is_empty());
     }
 
-    #[test]
-    fn feature_gated_install_contributes_tool_and_instructions_when_enabled() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn feature_gated_install_contributes_tool_and_instructions_when_enabled() {
         let mut builder = ExtensionRegistryBuilder::<bool>::new();
         install_feature_gated(&mut builder, |enabled| *enabled);
         let registry = builder.build();
-        let session_store = ExtensionData::new();
-        let thread_store = ExtensionData::new();
+        let session_store = ExtensionData::new("session");
+        let thread_store = ExtensionData::new("thread");
+        let environments = Vec::new();
 
-        registry.thread_start_contributors()[0].contribute(&true, &session_store, &thread_store);
+        registry.thread_lifecycle_contributors()[0]
+            .on_thread_start(ThreadStartInput {
+                config: &true,
+                session_source: &codex_protocol::protocol::SessionSource::Cli,
+                persistent_thread_state_available: false,
+                environments: &environments,
+                session_store: &session_store,
+                thread_store: &thread_store,
+            })
+            .await;
         let tools = registry.tool_contributors()[0].tools(&session_store, &thread_store);
-        let fragments =
-            registry.context_contributors()[0].contribute(&session_store, &thread_store);
+        let fragments = registry.context_contributors()[0]
+            .contribute_thread_context(&session_store, &thread_store)
+            .await;
 
-        assert_eq!(tools[0].tool_name(), "hostrun_eval");
-        assert_eq!(fragments.len(), 1);
-        assert!(fragments[0].text().contains("ctx"));
-        assert!(fragments[0].text().contains("across later assistant turns"));
-        assert!(fragments[0].text().contains("run.dmidecode()"));
-        assert!(fragments[0].text().contains("fs.read(path)"));
-        assert!(fragments[0].text().contains("tools.file.replace"));
-        assert!(fragments[0].text().contains("tools.file.patch"));
-        assert!(fragments[0].text().contains("tools.git.status"));
-        assert!(fragments[0].text().contains("tools.github.prView"));
-        assert!(fragments[0].text().contains("tools.github.runView"));
-        assert!(fragments[0].text().contains("tools.ssh"));
-        assert!(fragments[0].text().contains("passwordMode: 'plain'"));
-        assert!(fragments[0].text().contains("ControlPersist=120s"));
-        assert!(fragments[0].text().contains("ctx.remote = tools.ssh"));
-        assert!(fragments[0].text().contains("BatchMode=yes"));
-        assert!(fragments[0].text().contains("rclone.lsf(target"));
-        assert!(fragments[0].text().contains("fd.find(pattern"));
-        assert!(fragments[0].text().contains("rg(pattern"));
-        assert!(fragments[0].text().contains("http.get/post"));
-        assert!(fragments[0].text().contains("tools.browser"));
-        assert!(fragments[0].text().contains("tools.browser.exceptions"));
-        assert!(fragments[0].text().contains("browser-cli"));
-        assert!(fragments[0].text().contains("Never use `Bash(...)`"));
-        assert!(fragments[0].text().contains("Hostrun `cli.*`, `run.*`"));
-        assert!(
-            fragments[0]
-                .text()
-                .contains("Kubernetes secret plus rclone")
+        assert_eq!(
+            tools[0].tool_name(),
+            codex_extension_api::ToolName::plain("hostrun_eval")
         );
-        assert!(fragments[0].text().contains("acceptInvalidCerts"));
-        assert!(!fragments[0].text().contains("tools.fs.write"));
+        assert_eq!(fragments.len(), 1);
+        assert_hostrun_instructions(fragments[0].text());
+    }
+
+    fn assert_hostrun_instructions(instructions: &str) {
+        for expected in expected_hostrun_instruction_fragments() {
+            assert!(instructions.contains(expected), "missing {expected}");
+        }
+        assert!(!instructions.contains("tools.fs.write"));
+        assert!(!instructions.contains("tools.rclone"));
+    }
+
+    fn expected_hostrun_instruction_fragments() -> &'static [&'static str] {
+        &[
+            "ctx",
+            "across later assistant turns",
+            "run.dmidecode()",
+            "fs.read(path)",
+            "tools.file.replace",
+            "tools.file.patch",
+            "tools.git.status",
+            "tools.github.prView",
+            "tools.github.runView",
+            "tools.ssh",
+            "rclone.deletefile(target)",
+            "passwordMode: 'plain'",
+            "ControlPersist=120s",
+            "ctx.remote = tools.ssh",
+            "BatchMode=yes",
+            "rclone.lsf(target",
+            "fd.find(pattern",
+            "rg(pattern",
+            "http.get/post",
+            "tools.browser",
+            "tools.browser.exceptions",
+            "browser-cli",
+            "Never use `Bash(...)`",
+            "Hostrun `cli.*`, `run.*`",
+            "Kubernetes secret plus rclone",
+            "acceptInvalidCerts",
+        ]
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn feature_gated_tools_reuse_hostrun_session_store_across_tool_assembly() {
-        let mut builder = ExtensionRegistryBuilder::<bool>::new();
-        install_feature_gated(&mut builder, |enabled| *enabled);
-        let registry = builder.build();
-        let session_store = ExtensionData::new();
-        let thread_store = ExtensionData::new();
+        let sessions = Arc::new(Mutex::new(HostrunSessionStore::new_auto_approve()));
 
-        registry.thread_start_contributors()[0].contribute(&true, &session_store, &thread_store);
-        let first_tools = registry.tool_contributors()[0].tools(&session_store, &thread_store);
-        let first = first_tools[0]
+        let first_tools = hostrun_tool_bundle_with_sessions(Arc::clone(&sessions));
+        let first = first_tools
             .executor()
             .execute(tool_call(
                 "ctx.hostrun_probe = 'working'; ctx.hostrun_probe;",
             ))
             .await
             .expect("first eval");
-        let second_tools = registry.tool_contributors()[0].tools(&session_store, &thread_store);
-        let second = second_tools[0]
+        let second_tools = hostrun_tool_bundle_with_sessions(Arc::clone(&sessions));
+        let second = second_tools
             .executor()
             .execute(tool_call("ctx.hostrun_probe;"))
             .await

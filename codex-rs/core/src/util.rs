@@ -6,7 +6,6 @@ use codex_login::AuthEnvTelemetry;
 use rand::Rng;
 use tracing::error;
 
-
 /// Structured request/auth fields that can be emitted as tracing tags.
 pub struct FeedbackRequestTags<'a> {
     pub endpoint: &'a str,

@@ -15,7 +15,6 @@ pub enum SlashCommand {
     Model,
     Ide,
     Approvals,
-    Permissions,
     Sandbox,
     Keymap,
     Vim,
@@ -47,6 +46,7 @@ pub enum SlashCommand {
     Plan,
     Goal,
     Agent,
+    Agents,
     Side,
     Btw,
     Copy,
@@ -76,7 +76,6 @@ pub enum SlashCommand {
     TestApproval,
     #[strum(serialize = "subagents")]
     MultiAgents,
-    Collab,
     // Debugging commands.
     #[strum(serialize = "debug-m-drop")]
     MemoryDrop,
@@ -135,8 +134,7 @@ impl SlashCommand {
             SlashCommand::Side | SlashCommand::Btw => {
                 "start a side conversation in an ephemeral fork"
             }
-            SlashCommand::Permissions => "choose what Codex is allowed to do",
-            SlashCommand::Collab => "change collaboration mode",
+            SlashCommand::Agents => "list known subagents",
             SlashCommand::Keymap => "remap TUI shortcuts",
             SlashCommand::Vim => "toggle Vim mode for the composer",
             SlashCommand::ElevateSandbox => "set up elevated agent sandbox",
@@ -174,6 +172,7 @@ impl SlashCommand {
                 | SlashCommand::Mcp
                 | SlashCommand::Raw
                 | SlashCommand::Usage
+                | SlashCommand::Agents
                 | SlashCommand::Pets
                 | SlashCommand::Side
                 | SlashCommand::Btw
@@ -254,8 +253,7 @@ impl SlashCommand {
             SlashCommand::Rollout => true,
             SlashCommand::TestApproval => true,
             SlashCommand::Agent | SlashCommand::MultiAgents => true,
-            SlashCommand::Collab => true,
-            SlashCommand::Permissions => true,
+            SlashCommand::Agents => true,
             SlashCommand::Theme | SlashCommand::Pets => false,
         }
     }
@@ -324,6 +322,16 @@ mod tests {
             built_in_slash_commands()
                 .iter()
                 .all(|(command, _)| *command != "permissions")
+        );
+    }
+
+    #[test]
+    fn collab_command_is_removed() {
+        assert!(SlashCommand::from_str("collab").is_err());
+        assert!(
+            built_in_slash_commands()
+                .iter()
+                .all(|(command, _)| *command != "collab")
         );
     }
 

@@ -1,4 +1,5 @@
 use super::turn::apply_user_prompt_hook_updated_input;
+use super::turn::prepend_pending_stop_hook_additional_context;
 use super::turn::prepend_user_text_input;
 use super::turn_context::TurnEnvironment;
 use super::*;
@@ -59,6 +60,8 @@ use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::FileSystemSpecialPath;
+use codex_protocol::protocol::AdditionalContextEntry;
+use codex_protocol::protocol::AdditionalContextKind;
 use codex_protocol::protocol::NonSteerableTurnKind;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::TurnEnvironmentSelections;
@@ -4020,6 +4023,76 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
 }
 
 #[tokio::test]
+async fn thread_config_snapshot_includes_permission_prompt_tool() {
+    let mut session_configuration = make_session_configuration_for_tests().await;
+    Arc::make_mut(&mut session_configuration.original_config_do_not_use).permission_prompt_tool =
+        Some("mcp__approval_server__approval_prompt".to_string());
+
+    let snapshot = session_configuration.thread_config_snapshot();
+
+    assert_eq!(
+        snapshot.permission_prompt_tool.as_deref(),
+        Some("mcp__approval_server__approval_prompt")
+    );
+}
+
+#[tokio::test]
+async fn request_command_approval_invalid_permission_prompt_tool_falls_back_to_event() {
+    let (session, turn_context, rx) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::from_api_key("Test API Key"),
+        Vec::new(),
+        |config| {
+            config.permissions.approval_policy =
+                codex_config::Constrained::allow_any(AskForApproval::OnRequest);
+            config.permission_prompt_tool = Some("approval_prompt".to_string());
+        },
+    )
+    .await;
+    let command = vec!["echo".to_string(), "hello".to_string()];
+    *session.active_turn.lock().await = Some(ActiveTurn::default());
+    let session_for_approval = Arc::clone(&session);
+    let turn_context_for_approval = Arc::clone(&turn_context);
+    let command_for_approval = command.clone();
+    let cwd = turn_context
+        .environments
+        .single_local_environment_cwd()
+        .expect("test turn should have one local environment");
+    let approval_task = tokio::spawn(async move {
+        session_for_approval
+            .request_command_approval(
+                turn_context_for_approval.as_ref(),
+                crate::session::CommandApprovalRequest {
+                    call_id: "call_1".to_string(),
+                    approval_id: None,
+                    environment_id: None,
+                    command: command_for_approval,
+                    cwd,
+                    reason: Some("needs approval".to_string()),
+                    network_approval_context: None,
+                    proposed_execpolicy_amendment: None,
+                    additional_permissions: None,
+                    available_decisions: None,
+                },
+            )
+            .await
+    });
+    let event = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .expect("expected approval event")
+        .expect("event channel should stay open");
+    let EventMsg::ExecApprovalRequest(approval) = event.msg else {
+        panic!("expected exec approval request");
+    };
+    assert_eq!(approval.command, command);
+
+    session
+        .notify_approval("call_1", ReviewDecision::Denied)
+        .await;
+    let decision = approval_task.await.expect("approval task should finish");
+    assert_eq!(decision, ReviewDecision::Denied);
+}
+
+#[tokio::test]
 async fn emit_subagent_session_started_includes_fork_lineage_from_session_configuration() {
     use wiremock::Mock;
     use wiremock::MockServer;
@@ -5065,6 +5138,9 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         session_telemetry: session_telemetry.clone(),
         models_manager: Arc::clone(&models_manager),
         tool_approvals: Mutex::new(ApprovalStore::default()),
+        permission_prompt_session_rule_cache: Mutex::new(
+            crate::permission_prompt::PermissionPromptSessionRuleCache::from_config(&config),
+        ),
         guardian_rejections: Mutex::new(std::collections::HashMap::new()),
         guardian_rejection_circuit_breaker: Mutex::new(Default::default()),
         runtime_handle: tokio::runtime::Handle::current(),
@@ -7128,6 +7204,9 @@ where
         session_telemetry: session_telemetry.clone(),
         models_manager: Arc::clone(&models_manager),
         tool_approvals: Mutex::new(ApprovalStore::default()),
+        permission_prompt_session_rule_cache: Mutex::new(
+            crate::permission_prompt::PermissionPromptSessionRuleCache::from_config(&config),
+        ),
         guardian_rejections: Mutex::new(std::collections::HashMap::new()),
         guardian_rejection_circuit_breaker: Mutex::new(Default::default()),
         runtime_handle: tokio::runtime::Handle::current(),
@@ -7616,6 +7695,8 @@ async fn make_multi_agent_v2_usage_hint_test_session(
         |config| {
             if enable_multi_agent_v2 {
                 let _ = config.features.enable(Feature::MultiAgentV2);
+            } else {
+                let _ = config.features.disable(Feature::MultiAgentV2);
             }
             config.multi_agent_v2.root_agent_usage_hint_text = Some("Root guidance.".to_string());
             config.multi_agent_v2.subagent_usage_hint_text = Some("Subagent guidance.".to_string());
@@ -9402,6 +9483,75 @@ async fn steer_input_returns_active_turn_id() {
 }
 
 #[tokio::test]
+async fn steer_input_does_not_replay_unchanged_additional_context() {
+    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        NeverEndingTask {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token: false,
+        },
+    )
+    .await;
+
+    let additional_context = std::collections::BTreeMap::from([(
+        "hook-context".to_string(),
+        AdditionalContextEntry {
+            value: "keep this visible once".to_string(),
+            kind: AdditionalContextKind::Untrusted,
+        },
+    )]);
+    sess.steer_input(
+        vec![UserInput::Text {
+            text: "first steer".to_string(),
+            text_elements: Vec::new(),
+        }],
+        additional_context.clone(),
+        Some(&tc.sub_id),
+        /*client_user_message_id*/ None,
+        /*responsesapi_client_metadata*/ None,
+    )
+    .await
+    .expect("first steer should be accepted");
+    sess.steer_input(
+        vec![UserInput::Text {
+            text: "second steer".to_string(),
+            text_elements: Vec::new(),
+        }],
+        additional_context,
+        Some(&tc.sub_id),
+        /*client_user_message_id*/ None,
+        /*responsesapi_client_metadata*/ None,
+    )
+    .await
+    .expect("second steer should be accepted");
+
+    let pending_input = sess.input_queue.get_pending_input(&sess.active_turn).await;
+    assert_eq!(pending_input.len(), 3);
+    assert!(matches!(pending_input[0], TurnInput::ResponseItem(_)));
+    assert_eq!(
+        &pending_input[1..],
+        &[
+            TurnInput::UserInput {
+                content: vec![UserInput::Text {
+                    text: "first steer".to_string(),
+                    text_elements: Vec::new(),
+                }],
+                client_id: None,
+            },
+            TurnInput::UserInput {
+                content: vec![UserInput::Text {
+                    text: "second steer".to_string(),
+                    text_elements: Vec::new(),
+                }],
+                client_id: None,
+            },
+        ]
+    );
+}
+
+#[tokio::test]
 async fn abort_empty_active_turn_preserves_pending_input() {
     let (sess, _tc, _rx) = make_session_and_context_with_rx().await;
     let pending_item = ResponseItem::Message {
@@ -10352,6 +10502,97 @@ fn user_prompt_hook_additional_context_is_prepended_to_input() {
             },
         ]
     );
+}
+
+#[test]
+fn single_text_user_prompt_hook_update_is_prepended_instead_of_replacing_input() {
+    let mut input = vec![UserInput::Text {
+        text: "original prompt".to_string(),
+        text_elements: Vec::new(),
+    }];
+
+    apply_user_prompt_hook_updated_input(
+        &mut input,
+        &json!({
+            "type": "text",
+            "text": "hook context"
+        }),
+    );
+
+    assert_eq!(
+        input,
+        vec![
+            UserInput::Text {
+                text: "hook context\r\n\r\n".to_string(),
+                text_elements: Vec::new(),
+            },
+            UserInput::Text {
+                text: "original prompt".to_string(),
+                text_elements: Vec::new(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn array_user_prompt_hook_update_still_replaces_input() {
+    let mut input = vec![UserInput::Text {
+        text: "original prompt".to_string(),
+        text_elements: Vec::new(),
+    }];
+
+    apply_user_prompt_hook_updated_input(
+        &mut input,
+        &json!([{
+            "type": "text",
+            "text": "replacement prompt"
+        }]),
+    );
+
+    assert_eq!(
+        input,
+        vec![UserInput::Text {
+            text: "replacement prompt".to_string(),
+            text_elements: Vec::new(),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn stop_hook_additional_context_is_prepended_to_following_user_input() {
+    let (sess, _tc, _rx) = make_session_and_context_with_rx().await;
+    {
+        let mut state = sess.state.lock().await;
+        state.set_pending_stop_hook_additional_context(Some("Review PLAN.md first.".to_string()));
+    }
+    let mut input = vec![TurnInput::UserInput {
+        content: vec![UserInput::Text {
+            text: "continue".to_string(),
+            text_elements: Vec::new(),
+        }],
+        client_id: None,
+    }];
+
+    prepend_pending_stop_hook_additional_context(&sess, &mut input).await;
+
+    assert_eq!(
+        input,
+        vec![TurnInput::UserInput {
+            content: vec![
+                UserInput::Text {
+                    text: "Review PLAN.md first.\r\n\r\n".to_string(),
+                    text_elements: Vec::new(),
+                },
+                UserInput::Text {
+                    text: "continue".to_string(),
+                    text_elements: Vec::new(),
+                },
+            ],
+            client_id: None,
+        }]
+    );
+    let mut state = sess.state.lock().await;
+    assert_eq!(state.take_pending_stop_hook_additional_context(), None);
 }
 
 #[test]

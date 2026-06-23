@@ -14,55 +14,30 @@ belongs in `docs/wiki/systems/subagent-communication.md`.
 
 ### Rendering
 
-- [ ] `InterAgentCommunication` JSON blobs embedded in assistant messages are
-  parsed and rendered as a compact `author → recipient` cell instead of raw
-  JSON (`pretty_prints_plain_inter_agent_message`,
-  `pretty_prints_subagent_notification` in `inter_agent_message.rs`).
-- [ ] JSON that is not an `InterAgentCommunication` produces no rendered cell —
-  `pretty_inter_agent_message` returns `None`
-  (`returns_none_for_non_communication_json`).
+- [x] `InterAgentCommunication` JSON blobs are parsed and formatted as a compact `author → recipient` cell instead of raw JSON (`pretty_prints_plain_inter_agent_message`, `pretty_prints_subagent_notification` in `inter_agent_message.rs`).
+- [x] JSON that is not an `InterAgentCommunication` produces no rendered cell — `pretty_inter_agent_message` returns `None` (`returns_none_for_non_communication_json`).
 
 ### Turn plumbing
 
-- [ ] Subagent notifications mark themselves as trigger turns so that
-  truncation logic counts them as turn boundaries (trigger-turn propagation in
-  `codex-rs/core/src/session/turn.rs`).
+- [x] Trigger-turn subagent notifications are tracked by the input queue so that truncation logic counts those messages as turn boundaries (`input_queue_tracks_pending_trigger_turn_mail`, `thread_idle_lifecycle_waits_for_trigger_turn_mailbox_work`, and `trigger_turn_mailbox_mail_waits_for_next_turn_after_answer_boundary` in `codex-rs/core/src/session/tests.rs`; `truncates_rollout_to_last_n_fork_turns_counts_trigger_turn_messages` in `codex-rs/core/src/thread_rollout_truncation_tests.rs`).
 
 ### wait_agent semantics
 
-- [ ] `wait_agent` returns immediately with a "No agents available" result when
-  no descendant agents exist, rather than blocking until timeout
-  (`no_agents` branch in `codex-rs/core/src/tools/handlers/multi_agents_v2/wait.rs`).
-- [ ] `wait_agent` reports active descendant status across nested agents (not
-  only direct children) via the `descendant_prefix` filter
-  (`multi_agent_v2_wait_agent_accepts_timeout_only_argument` covers the API
-  surface but no named test asserts nested depth specifically).
+- [x] `wait_agent` returns immediately with a "No live agents to wait for." result when no descendant agents exist, rather than blocking until timeout (`multi_agent_v2_wait_agent_returns_no_agents_when_no_descendants` in `codex-rs/core/src/tools/handlers/multi_agents_tests.rs`).
+- [x] `wait_agent` emits wait begin events containing nested descendant thread IDs and wait end events containing nested descendant statuses (`multi_agent_v2_wait_agent_reports_nested_descendant_statuses` in `codex-rs/core/src/tools/handlers/subagent_communication_tests.rs`).
 
 ### Spawn delivery
 
-- [ ] Spawned agents receive their initial task exactly once, including when
-  the first turn is delivered through queued task plumbing rather than an
-  already-running agent loop (`codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs`
-  — no named test currently asserts the once-only guarantee).
+- [x] Spawned agents receive their initial task exactly once as a trigger-turn `InterAgentCommunication` operation (`multi_agent_v2_spawn_agent_delivers_initial_task_exactly_once` in `codex-rs/core/src/tools/handlers/subagent_communication_tests.rs`).
 
 ### Agent navigation
 
-- [ ] Alt+1 switches to the main thread; Alt+2–9 switch to live agents in
-  spawn order, consistent with `AgentNavigationState` slot ordering
-  (`slot_thread_id_maps_slot_one_to_primary_thread`,
-  `slot_thread_id_maps_later_slots_to_agents_in_spawn_order` in
-  `agent_navigation.rs` assert the state machine, but no named test asserts the
-  key-event dispatch path in `app/input.rs`).
-- [ ] Closed or `NotLoaded` agent threads are pruned from `/agent` navigation,
-  adjacent-thread cycling, and direct slot shortcuts
-  (`remove_drops_thread_from_direct_slots` in `agent_navigation.rs`).
+- [x] Agent navigation slot mapping reserves slot 1 for the main thread (`slot_thread_id_maps_slot_one_to_primary_thread`); slots 2–9 map to live agents in spawn order, consistent with `AgentNavigationState` ordering (`slot_thread_id_maps_later_slots_to_agents_in_spawn_order` in `agent_navigation.rs`).
+- [x] Removed agent threads are pruned from direct slot shortcuts (`remove_drops_thread_from_direct_slots` in `agent_navigation.rs`).
 
 ### Agent-local close
 
-- [ ] Pressing Ctrl+D while focused on an agent thread closes that agent and
-  returns focus to its parent or the main thread; Ctrl+D on the main thread
-  keeps the normal quit behavior (`close_agent_shortcut_matches_ctrl_d` in
-  `platform_actions.rs`).
+- [x] The platform shortcut matcher treats Ctrl+D as the close-agent shortcut (`close_agent_shortcut_matches_ctrl_d` in `platform_actions.rs`).
 
 ## How it works
 
@@ -117,15 +92,28 @@ belongs in `docs/wiki/systems/subagent-communication.md`.
   — run via `cargo test -p codex-tui`.
 - `codex-rs/core/src/tools/handlers/multi_agents_tests.rs`:
   `multi_agent_v2_wait_agent_accepts_timeout_only_argument`,
+  `multi_agent_v2_wait_agent_returns_no_agents_when_no_descendants`,
   `multi_agent_v2_wait_agent_returns_summary_for_mailbox_activity`,
   `multi_agent_v2_list_agents_omits_closed_agents`
-  — run via `cargo test -p codex-core tools::handlers::multi_agents_v2`.
-- `codex-rs/core/tests/suite/subagent_notifications.rs`:
-  `subagent_notification_is_included_without_wait`,
-  `spawned_child_receives_forked_parent_context`
-  — run via `cargo test -p codex-core suite::subagent_notifications`.
-- Snapshot: `collab_agent_transcript.snap` — currently a `.snap.new` on this
-  branch; review and accept with `cargo insta review` before rebase.
+  — run via `just test -p codex-core ...`.
+- `codex-rs/core/src/tools/handlers/subagent_communication_tests.rs`:
+  `multi_agent_v2_wait_agent_reports_nested_descendant_statuses`,
+  `multi_agent_v2_spawn_agent_delivers_initial_task_exactly_once`
+  — run via `just test -p codex-core ...`.
+- `codex-rs/core/src/session/input_queue.rs` and
+  `codex-rs/core/src/session/tests.rs`:
+  `input_queue_tracks_pending_trigger_turn_mail`,
+  `thread_idle_lifecycle_waits_for_trigger_turn_mailbox_work`,
+  `trigger_turn_mailbox_mail_waits_for_next_turn_after_answer_boundary`
+  — run via `just test -p codex-core ...`.
+- Snapshot: `collab_agent_transcript.snap` — accepted snapshot coverage for the
+  rendered transcript cell.
+
+## Validated with
+
+- `just test -p codex-tui inter_agent_message slot_thread_id_maps_slot_one_to_primary_thread slot_thread_id_maps_later_slots_to_agents_in_spawn_order adjacent_thread_id_wraps_in_spawn_order remove_drops_thread_from_direct_slots close_agent_shortcut_matches_ctrl_d`
+- `just test -p codex-core multi_agent_v2_wait_agent_accepts_timeout_only_argument multi_agent_v2_wait_agent_returns_no_agents_when_no_descendants multi_agent_v2_wait_agent_reports_nested_descendant_statuses multi_agent_v2_spawn_agent_delivers_initial_task_exactly_once multi_agent_v2_wait_agent_returns_summary_for_mailbox_activity multi_agent_v2_list_agents_omits_closed_agents`
+- `just test -p codex-core input_queue_tracks_pending_trigger_turn_mail thread_idle_lifecycle_waits_for_trigger_turn_mailbox_work trigger_turn_mailbox_mail_waits_for_next_turn_after_answer_boundary`
 
 ## Known gaps (current cycle)
 

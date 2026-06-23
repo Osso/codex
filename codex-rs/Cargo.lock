@@ -1449,7 +1449,7 @@ dependencies = [
  "opentelemetry_sdk",
  "pretty_assertions",
  "reqwest 0.12.28",
- "rmcp",
+ "rmcp 1.7.0",
  "serde",
  "serde_json",
  "serial_test",
@@ -1534,7 +1534,7 @@ dependencies = [
  "codex-utils-path-uri",
  "inventory",
  "pretty_assertions",
- "rmcp",
+ "rmcp 1.7.0",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -2037,7 +2037,7 @@ dependencies = [
  "rand 0.9.4",
  "regex-lite",
  "reqwest 0.12.28",
- "rmcp",
+ "rmcp 1.7.0",
  "serde",
  "serde_json",
  "serial_test",
@@ -2459,6 +2459,7 @@ dependencies = [
  "codex-plugin",
  "codex-protocol",
  "codex-utils-absolute-path",
+ "codex-utils-cargo-bin",
  "codex-utils-output-truncation",
  "codex-utils-path-uri",
  "futures",
@@ -2468,6 +2469,26 @@ dependencies = [
  "serde",
  "serde_json",
  "shlex 1.3.0",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "codex-hostrun-adapter"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "codex-code-mode",
+ "codex-extension-api",
+ "codex-protocol",
+ "codex-tool-api",
+ "hostrun",
+ "http",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "tracing",
@@ -2603,7 +2624,7 @@ dependencies = [
  "futures",
  "pretty_assertions",
  "regex-lite",
- "rmcp",
+ "rmcp 1.7.0",
  "serde",
  "serde_json",
  "sha1 0.10.6",
@@ -2974,7 +2995,7 @@ dependencies = [
  "oauth2",
  "pretty_assertions",
  "reqwest 0.13.4",
- "rmcp",
+ "rmcp 1.7.0",
  "serde",
  "serde_json",
  "serial_test",
@@ -3240,7 +3261,7 @@ dependencies = [
  "codex-utils-string",
  "jsonptr",
  "pretty_assertions",
- "rmcp",
+ "rmcp 1.7.0",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -3323,7 +3344,7 @@ dependencies = [
  "ratatui-macros",
  "regex-lite",
  "reqwest 0.12.28",
- "rmcp",
+ "rmcp 1.7.0",
  "serde",
  "serde_json",
  "serial_test",
@@ -6509,6 +6530,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hostrun"
+version = "0.1.0"
+dependencies = [
+ "glob",
+ "reqwest 0.12.28",
+ "rmcp 0.15.0",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.18",
+ "tokio",
 ]
 
 [[package]]
@@ -9864,6 +9900,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "relative-path"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bca40a312222d8ba74837cb474edef44b37f561da5f773981007a10bbaa992b0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "reqwest"
 version = "0.12.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9888,6 +9933,7 @@ dependencies = [
  "js-sys",
  "log",
  "mime",
+ "mime_guess",
  "native-tls",
  "percent-encoding",
  "pin-project-lite",
@@ -9986,6 +10032,26 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bef41ebc9ebed2c1b1d90203e9d1756091e8a00bbc3107676151f39868ca0ee"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "pastey",
+ "pin-project-lite",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "rmcp"
 version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0810a9f717d9828f475fe1f629f4c305c8464b7f496c3a854b58d29e65f4058e"
@@ -10030,6 +10096,35 @@ dependencies = [
  "quote",
  "serde_json",
  "syn 2.0.118",
+]
+
+[[package]]
+name = "rquickjs"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c50dc6d6c587c339edb4769cf705867497a2baf0eca8b4645fa6ecd22f02c77a"
+dependencies = [
+ "rquickjs-core",
+]
+
+[[package]]
+name = "rquickjs-core"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8bf7840285c321c3ab20e752a9afb95548c75cd7f4632a0627cea3507e310c1"
+dependencies = [
+ "hashbrown 0.16.1",
+ "relative-path",
+ "rquickjs-sys",
+]
+
+[[package]]
+name = "rquickjs-sys"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27344601ef27460e82d6a4e1ecb9e7e99f518122095f3c51296da8e9be2b9d83"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

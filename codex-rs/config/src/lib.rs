@@ -27,6 +27,7 @@ mod state;
 mod strict_config;
 pub mod test_support;
 mod thread_config;
+mod tui_colors;
 mod tui_keymap;
 pub mod types;
 
@@ -154,3 +155,5 @@ pub use thread_config::ThreadConfigLoaderFuture;
 pub use thread_config::ThreadConfigSource;
 pub use thread_config::UserThreadConfig;
 pub use toml::Value as TomlValue;
+pub use tui_colors::TuiRgbColor;
+pub use tui_colors::parse_tui_hex_color;

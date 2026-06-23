@@ -6,15 +6,15 @@ Hook binaries that need the session transcript path (for post-run summarization,
 
 ### Path extraction
 
-- [ ] Parses the nested `hook_event.transcript_path` field (new format) and returns it (`reads_codex_nested_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
-- [ ] Falls back to the top-level `transcript_path` field (legacy format) when the nested path is absent (`reads_legacy_top_level_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
-- [ ] When both fields are present, the top-level `transcript_path` takes precedence (`prefers_top_level_transcript_path_when_both_exist` in `codex-rs/hooks/src/session_end.rs`).
-- [ ] Returns `None` when neither field is present (`returns_none_for_missing_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
-- [ ] Returns `None` for invalid or truncated JSON input (`returns_none_for_invalid_json` in `codex-rs/hooks/src/session_end.rs`).
+- [x] Parses the nested `hook_event.transcript_path` field (new format) and returns it (`reads_codex_nested_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
+- [x] Falls back to the top-level `transcript_path` field (legacy format) when the nested path is absent (`reads_legacy_top_level_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
+- [x] When both fields are present, the top-level `transcript_path` takes precedence (`prefers_top_level_transcript_path_when_both_exist` in `codex-rs/hooks/src/session_end.rs`).
+- [x] Returns `None` when neither field is present (`returns_none_for_missing_transcript_path` in `codex-rs/hooks/src/session_end.rs`).
+- [x] Returns `None` for invalid or truncated JSON input (`returns_none_for_invalid_json` in `codex-rs/hooks/src/session_end.rs`).
 
 ### CLI binary
 
-- [ ] The `session_end_transcript_path` binary reads stdin, calls the parser, and prints the transcript path to stdout (or exits silently if not found), enabling jq-free shell hook use.
+- [x] The `session_end_transcript_path` binary reads stdin and prints the transcript path to stdout (or exits silently if not found), enabling jq-free shell hook use (`binary_prints_transcript_path_from_stdin`, `binary_exits_silently_without_transcript_path` in `codex-rs/hooks/tests/session_end_transcript_path.rs`).
 
 ## How it works
 
@@ -30,6 +30,12 @@ Hook binaries that need the session transcript path (for post-run summarization,
 ## Tests asserting this spec
 
 - `codex-rs/hooks/src/session_end.rs` — `reads_legacy_top_level_transcript_path`, `reads_codex_nested_transcript_path`, `prefers_top_level_transcript_path_when_both_exist`, `returns_none_for_missing_transcript_path`, `returns_none_for_invalid_json`
+- `codex-rs/hooks/tests/session_end_transcript_path.rs` — `binary_prints_transcript_path_from_stdin`, `binary_exits_silently_without_transcript_path`
+
+## Validated with
+
+- `just test -p codex-hooks reads_legacy_top_level_transcript_path reads_codex_nested_transcript_path prefers_top_level_transcript_path_when_both_exist returns_none_for_missing_transcript_path returns_none_for_invalid_json`
+- `just test -p codex-hooks binary_prints_transcript_path_from_stdin binary_exits_silently_without_transcript_path`
 
 ## Known gaps (current cycle)
 

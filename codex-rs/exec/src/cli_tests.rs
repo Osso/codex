@@ -75,6 +75,21 @@ fn parses_config_isolation_flags() {
 }
 
 #[test]
+fn parses_permission_prompt_tool_flag() {
+    let cli = Cli::parse_from([
+        "codex-exec",
+        "--permission-prompt-tool",
+        "mcp__approval_server__approval_prompt",
+        "summarize",
+    ]);
+
+    assert_eq!(
+        cli.shared.permission_prompt_tool.as_deref(),
+        Some("mcp__approval_server__approval_prompt")
+    );
+}
+
+#[test]
 fn removed_full_auto_flag_reports_migration_path() {
     let cli = Cli::parse_from(["codex-exec", "--full-auto", "summarize"]);
 
@@ -87,6 +102,13 @@ fn removed_full_auto_flag_reports_migration_path() {
 #[test]
 fn parses_worktree_flag() {
     let cli = Cli::parse_from(["codex-exec", "-w", "feature-a", "summarize"]);
+
+    assert_eq!(cli.worktree.as_deref(), Some("feature-a"));
+}
+
+#[test]
+fn parses_long_worktree_flag() {
+    let cli = Cli::parse_from(["codex-exec", "--worktree", "feature-a", "summarize"]);
 
     assert_eq!(cli.worktree.as_deref(), Some("feature-a"));
 }

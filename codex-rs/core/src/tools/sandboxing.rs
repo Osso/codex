@@ -4,6 +4,7 @@
 //! `ApprovalCtx`, `Approvable`) together with the sandbox orchestration traits
 //! and helpers (`Sandboxable`, `ToolRuntime`, `SandboxAttempt`, etc.).
 
+use crate::permission_prompt::CommandApprovalOutcome;
 use crate::sandboxing::ExecOptions;
 use crate::sandboxing::SandboxPermissions;
 use crate::session::session::Session;
@@ -80,39 +81,80 @@ where
     Fut: Future<Output = ReviewDecision>,
 {
     // To be defensive here, don't bother with checking the cache if keys are empty.
-    if keys.is_empty() {
-        return fetch().await;
-    }
+    if !approval_keys_approved_for_session(services, &keys).await {
+        let decision = fetch().await;
 
-    let already_approved = {
-        let store = services.tool_approvals.lock().await;
-        keys.iter()
-            .all(|key| matches!(store.get(key), Some(ReviewDecision::ApprovedForSession)))
-    };
+        services.session_telemetry.counter(
+            "codex.approval.requested",
+            /*inc*/ 1,
+            &[
+                ("tool", tool_name),
+                ("approved", decision.to_opaque_string()),
+            ],
+        );
 
-    if already_approved {
-        return ReviewDecision::ApprovedForSession;
-    }
-
-    let decision = fetch().await;
-
-    services.session_telemetry.counter(
-        "codex.approval.requested",
-        /*inc*/ 1,
-        &[
-            ("tool", tool_name),
-            ("approved", decision.to_opaque_string()),
-        ],
-    );
-
-    if matches!(decision, ReviewDecision::ApprovedForSession) {
-        let mut store = services.tool_approvals.lock().await;
-        for key in keys {
-            store.put(key, ReviewDecision::ApprovedForSession);
+        if matches!(decision, ReviewDecision::ApprovedForSession) {
+            let mut store = services.tool_approvals.lock().await;
+            for key in keys {
+                store.put(key, ReviewDecision::ApprovedForSession);
+            }
         }
+
+        return decision;
     }
 
-    decision
+    ReviewDecision::ApprovedForSession
+}
+
+pub(crate) async fn approval_keys_approved_for_session<K>(
+    services: &SessionServices,
+    keys: &[K],
+) -> bool
+where
+    K: Serialize,
+{
+    if keys.is_empty() {
+        return false;
+    }
+
+    let store = services.tool_approvals.lock().await;
+    keys.iter()
+        .all(|key| matches!(store.get(key), Some(ReviewDecision::ApprovedForSession)))
+}
+
+pub(crate) async fn with_cached_command_approval<K, F, Fut>(
+    services: &SessionServices,
+    tool_name: &str,
+    keys: Vec<K>,
+    fetch: F,
+) -> CommandApprovalOutcome
+where
+    K: Serialize,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = CommandApprovalOutcome>,
+{
+    if !approval_keys_approved_for_session(services, &keys).await {
+        let outcome = fetch().await;
+        services.session_telemetry.counter(
+            "codex.approval.requested",
+            /*inc*/ 1,
+            &[
+                ("tool", tool_name),
+                ("approved", outcome.decision.to_opaque_string()),
+            ],
+        );
+
+        if matches!(outcome.decision, ReviewDecision::ApprovedForSession) {
+            let mut store = services.tool_approvals.lock().await;
+            for key in keys {
+                store.put(key, ReviewDecision::ApprovedForSession);
+            }
+        }
+
+        return outcome;
+    }
+
+    CommandApprovalOutcome::from_decision(ReviewDecision::ApprovedForSession)
 }
 
 #[derive(Clone)]

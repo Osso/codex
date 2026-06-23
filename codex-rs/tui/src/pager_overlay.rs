@@ -257,22 +257,37 @@ impl PagerView {
     }
 
     fn handle_key_event(&mut self, tui: &mut tui::Tui, key_event: KeyEvent) -> Result<()> {
+        if !self.update_scroll_offset_for_key(tui.terminal.viewport_area, key_event) {
+            return Ok(());
+        }
+        tui.frame_requester()
+            .schedule_frame_in(crate::tui::TARGET_FRAME_INTERVAL);
+        Ok(())
+    }
+
+    fn update_scroll_offset_for_key(&mut self, viewport_area: Rect, key_event: KeyEvent) -> bool {
         match key_event {
+            e if self.keymap.scroll_up.is_pressed(e) => {
+                self.scroll_offset = self.scroll_offset.saturating_sub(1);
+            }
+            e if self.keymap.scroll_down.is_pressed(e) => {
+                self.scroll_offset = self.scroll_offset.saturating_add(1);
+            }
             e if self.keymap.page_up.is_pressed(e) => {
-                let page_height = self.page_height(tui.terminal.viewport_area);
+                let page_height = self.page_height(viewport_area);
                 self.scroll_offset = self.scroll_offset.saturating_sub(page_height);
             }
             e if self.keymap.page_down.is_pressed(e) => {
-                let page_height = self.page_height(tui.terminal.viewport_area);
+                let page_height = self.page_height(viewport_area);
                 self.scroll_offset = self.scroll_offset.saturating_add(page_height);
             }
             e if self.keymap.half_page_down.is_pressed(e) => {
-                let area = self.content_area(tui.terminal.viewport_area);
+                let area = self.content_area(viewport_area);
                 let half_page = (area.height as usize).saturating_add(1) / 2;
                 self.scroll_offset = self.scroll_offset.saturating_add(half_page);
             }
             e if self.keymap.half_page_up.is_pressed(e) => {
-                let area = self.content_area(tui.terminal.viewport_area);
+                let area = self.content_area(viewport_area);
                 let half_page = (area.height as usize).saturating_add(1) / 2;
                 self.scroll_offset = self.scroll_offset.saturating_sub(half_page);
             }
@@ -283,12 +298,10 @@ impl PagerView {
                 self.scroll_offset = usize::MAX;
             }
             _ => {
-                return Ok(());
+                return false;
             }
         }
-        tui.frame_requester()
-            .schedule_frame_in(crate::tui::TARGET_FRAME_INTERVAL);
-        Ok(())
+        true
     }
 
     /// Returns the height of one page in content rows.
@@ -755,8 +768,10 @@ impl TranscriptOverlay {
             ],
         );
 
-        let mut pairs: Vec<(Vec<KeyBinding>, &str)> =
-            vec![(first_or_empty(&self.view.keymap.close), "to quit")];
+        let mut pairs: Vec<(Vec<KeyBinding>, &str)> = vec![(
+            first_or_empty(&self.view.keymap.close_transcript),
+            "to quit",
+        )];
         if self.highlight_cell.get().is_some() {
             pairs.push((vec![KEY_UP], "to edit prev"));
             pairs.push((vec![KEY_DOWN], "to edit next"));
@@ -777,12 +792,14 @@ impl TranscriptOverlay {
 }
 
 impl TranscriptOverlay {
+    fn is_close_key_event(&self, key_event: KeyEvent) -> bool {
+        self.view.keymap.close_transcript.is_pressed(key_event)
+    }
+
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {
         match event {
             TuiEvent::Key(key_event) => match key_event {
-                e if self.view.keymap.close.is_pressed(e)
-                    || self.view.keymap.close_transcript.is_pressed(e) =>
-                {
+                e if self.is_close_key_event(e) => {
                     self.is_done = true;
                     Ok(())
                 }
@@ -952,6 +969,7 @@ mod tests {
     use crate::history_cell::HistoryCell;
     use crate::history_cell::new_patch_event;
     use codex_protocol::parse_command::ParsedCommand;
+    use crossterm::event::KeyModifiers;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::text::Text;
@@ -1079,8 +1097,21 @@ mod tests {
             "expected 'edit next' hint in overlay footer, got: {s:?}"
         );
         assert!(
-            s.contains("q/esc to quit"),
-            "expected 'q/esc to quit' hint in overlay footer, got: {s:?}"
+            s.contains("esc to quit"),
+            "expected 'esc to quit' hint in overlay footer, got: {s:?}"
+        );
+    }
+
+    #[test]
+    fn transcript_overlay_closes_on_esc_not_legacy_pager_close_keys() {
+        let overlay = transcript_overlay(vec![Arc::new(TestCell {
+            lines: vec![Line::from("hello")],
+        })]);
+
+        assert!(overlay.is_close_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        assert!(!overlay.is_close_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+        assert!(
+            !overlay.is_close_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
         );
     }
 
@@ -1519,6 +1550,31 @@ mod tests {
             before2, after2,
             "PageUp+PageDown from the top of the second page should round-trip"
         );
+    }
+
+    #[test]
+    fn pager_view_up_down_scroll_by_one_line() {
+        let mut view = pager_view(vec![paragraph_block("line-", /*lines*/ 20)], "T", 5);
+        let area = Rect::new(0, 0, 40, 15);
+
+        assert!(
+            view.update_scroll_offset_for_key(
+                area,
+                KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
+            )
+        );
+        assert_eq!(view.scroll_offset, 6);
+
+        assert!(
+            view.update_scroll_offset_for_key(area, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
+        );
+        assert_eq!(view.scroll_offset, 5);
+
+        view.scroll_offset = 0;
+        assert!(
+            view.update_scroll_offset_for_key(area, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
+        );
+        assert_eq!(view.scroll_offset, 0);
     }
 
     #[test]

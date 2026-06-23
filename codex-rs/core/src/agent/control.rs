@@ -51,6 +51,7 @@ use self::residency::V2Residency;
 
 const ROOT_LAST_TASK_MESSAGE: &str = "Main thread";
 
+mod communication;
 mod execution;
 mod legacy;
 mod residency;
@@ -68,6 +69,7 @@ pub(crate) struct SpawnAgentOptions {
     pub(crate) fork_mode: Option<SpawnAgentForkMode>,
     pub(crate) parent_thread_id: Option<ThreadId>,
     pub(crate) environments: Option<Vec<TurnEnvironmentSelection>>,
+    pub(crate) require_output: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +85,9 @@ pub(crate) struct ListedAgent {
     pub(crate) agent_status: AgentStatus,
     pub(crate) last_task_message: Option<String>,
 }
+
+const REQUIRED_OUTPUT_FAILURE: &str =
+    "required output missing: final answer must include structured PASS/FAIL evidence";
 
 /// Control-plane handle for multi-agent operations.
 /// `AgentControl` is held by each session (via `SessionServices`). It provides capability to
@@ -177,40 +182,6 @@ impl AgentControl {
             }
         }
         result
-    }
-
-    pub(crate) async fn send_inter_agent_communication(
-        &self,
-        agent_id: ThreadId,
-        communication: InterAgentCommunication,
-    ) -> CodexResult<String> {
-        let last_task_message = last_task_message_from_communication(&communication);
-        let state = self.upgrade()?;
-        let op = Op::InterAgentCommunication { communication };
-        self.ensure_execution_capacity_for_op(agent_id, &op).await?;
-        let result = self
-            .handle_thread_request_result(agent_id, &state, state.send_op(agent_id, op).await)
-            .await;
-        if result.is_ok() {
-            match last_task_message {
-                Some(last_task_message) => self
-                    .state
-                    .update_last_task_message(agent_id, last_task_message),
-                None => self.state.clear_last_task_message(agent_id),
-            }
-        }
-        result
-    }
-
-    /// Interrupt the current task for an existing agent thread.
-    pub(crate) async fn interrupt_agent(&self, agent_id: ThreadId) -> CodexResult<String> {
-        let state = self.upgrade()?;
-        self.handle_thread_request_result(
-            agent_id,
-            &state,
-            state.send_op(agent_id, Op::Interrupt).await,
-        )
-        .await
     }
 
     async fn handle_thread_request_result(
@@ -399,9 +370,11 @@ impl AgentControl {
                 .map(ToString::to_string)
                 .unwrap_or_else(|| thread_id.to_string());
             let last_task_message = metadata.last_task_message.clone();
+            let agent_status =
+                verified_agent_status(thread.agent_status().await, metadata.require_output);
             agents.push(ListedAgent {
                 agent_name,
-                agent_status: thread.agent_status().await,
+                agent_status,
                 last_task_message,
             });
         }
@@ -532,6 +505,7 @@ impl AgentControl {
             agent_nickname,
             agent_role,
             last_task_message: None,
+            require_output: false,
         };
         Ok((session_source, agent_metadata))
     }
@@ -733,6 +707,23 @@ fn last_task_message_from_communication(communication: &InterAgentCommunication)
 
 fn non_empty_task_message(message: String) -> Option<String> {
     (!message.is_empty()).then_some(message)
+}
+
+fn verified_agent_status(status: AgentStatus, require_output: bool) -> AgentStatus {
+    let AgentStatus::Completed(Some(message)) = &status else {
+        return status;
+    };
+    if !require_output || has_structured_pass_fail(message) {
+        return status;
+    }
+    AgentStatus::Errored(REQUIRED_OUTPUT_FAILURE.to_string())
+}
+
+fn has_structured_pass_fail(message: &str) -> bool {
+    message.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("PASS:") || line.starts_with("FAIL:")
+    })
 }
 
 fn thread_spawn_depth(session_source: &SessionSource) -> Option<i32> {

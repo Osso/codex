@@ -167,6 +167,7 @@ pub(crate) fn server_notification_requires_delivery(notification: &ServerNotific
             | ServerNotification::ThreadSettingsUpdated(_)
             | ServerNotification::ItemCompleted(_)
             | ServerNotification::ExternalAgentConfigImportCompleted(_)
+            | ServerNotification::McpServerStatusUpdated(_)
             | ServerNotification::AgentMessageDelta(_)
             | ServerNotification::PlanDelta(_)
             | ServerNotification::ReasoningSummaryTextDelta(_)
@@ -1232,6 +1233,17 @@ mod tests {
         })
     }
 
+    fn mcp_server_status_updated_notification() -> ServerNotification {
+        ServerNotification::McpServerStatusUpdated(
+            codex_app_server_protocol::McpServerStatusUpdatedNotification {
+                thread_id: Some("thread".to_string()),
+                name: "filesystem".to_string(),
+                status: codex_app_server_protocol::McpServerStartupState::Ready,
+                error: None,
+            },
+        )
+    }
+
     fn test_remote_connect_args(websocket_url: String) -> RemoteAppServerConnectArgs {
         RemoteAppServerConnectArgs {
             endpoint: RemoteAppServerEndpoint::WebSocket {
@@ -1792,7 +1804,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_backpressure_preserves_transcript_notifications() {
+    async fn remote_backpressure_preserves_delivery_required_notifications() {
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let websocket_url = start_test_remote_server(|mut websocket| async move {
             expect_remote_initialize(&mut websocket).await;
@@ -1802,6 +1814,7 @@ mod tests {
                 agent_message_delta_notification("hello"),
                 item_completed_notification("hello"),
                 turn_completed_notification(),
+                mcp_server_status_updated_notification(),
             ] {
                 write_websocket_message(
                     &mut websocket,
@@ -1837,7 +1850,7 @@ mod tests {
         ));
 
         let mut remaining_events = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..5 {
             remaining_events.push(
                 timeout(Duration::from_secs(2), client.next_event())
                     .await
@@ -1874,12 +1887,25 @@ mod tests {
                 {
                     transcript_event_names.push("turn_completed");
                 }
+                AppServerEvent::ServerNotification(ServerNotification::McpServerStatusUpdated(
+                    notification,
+                )) if notification.name == "filesystem"
+                    && notification.status
+                        == codex_app_server_protocol::McpServerStartupState::Ready =>
+                {
+                    transcript_event_names.push("mcp_server_status_updated");
+                }
                 _ => panic!("unexpected remaining event: {event:?}"),
             }
         }
         assert_eq!(
             transcript_event_names,
-            vec!["agent_message_delta", "item_completed", "turn_completed"]
+            vec![
+                "agent_message_delta",
+                "item_completed",
+                "turn_completed",
+                "mcp_server_status_updated"
+            ]
         );
 
         done_tx
@@ -2188,6 +2214,18 @@ mod tests {
                     codex_app_server_protocol::ExternalAgentConfigImportCompletedNotification {
                         import_id: "import".to_string(),
                         item_type_results: Vec::new(),
+                    },
+                )
+            )
+        ));
+        assert!(event_requires_delivery(
+            &InProcessServerEvent::ServerNotification(
+                codex_app_server_protocol::ServerNotification::McpServerStatusUpdated(
+                    codex_app_server_protocol::McpServerStatusUpdatedNotification {
+                        thread_id: Some("thread".to_string()),
+                        name: "filesystem".to_string(),
+                        status: codex_app_server_protocol::McpServerStartupState::Ready,
+                        error: None,
                     },
                 )
             )

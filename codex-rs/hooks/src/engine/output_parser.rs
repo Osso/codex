@@ -478,16 +478,8 @@ fn unsupported_post_tool_use_hook_specific_output(
 fn unsupported_pre_tool_use_hook_specific_output(
     output: &crate::schema::PreToolUseHookSpecificOutputWire,
 ) -> Option<String> {
-    if output.updated_input.is_some()
-        && !matches!(
-            output.permission_decision,
-            Some(PreToolUsePermissionDecisionWire::Allow | PreToolUsePermissionDecisionWire::Ask)
-        )
-    {
-        Some(
-            "PreToolUse hook returned updatedInput without permissionDecision:allow or ask"
-                .to_string(),
-        )
+    if output.updated_input.is_some() && output.permission_decision.is_none() {
+        Some("PreToolUse hook returned updatedInput without permissionDecision".to_string())
     } else {
         match output.permission_decision {
             Some(PreToolUsePermissionDecisionWire::Allow) => None,

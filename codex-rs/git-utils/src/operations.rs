@@ -7,6 +7,7 @@ use std::process::Command;
 use crate::GitToolingError;
 
 const DISABLED_HOOKS_PATH: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+const NONINTERACTIVE_GIT_EDITOR: &str = "true";
 
 pub(crate) fn ensure_git_repository(path: &Path) -> Result<(), GitToolingError> {
     match run_git_for_stdout(
@@ -109,15 +110,7 @@ where
     for arg in iterator {
         args_vec.push(OsString::from(arg.as_ref()));
     }
-    let command_string = build_command_string(&args_vec);
-    let mut command = Command::new("git");
-    command.current_dir(dir);
-    if let Some(envs) = env {
-        for (key, value) in envs {
-            command.env(key, value);
-        }
-    }
-    command.args(&args_vec);
+    let (mut command, command_string) = build_git_command(dir, &args_vec, env);
     let output = command.output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -145,7 +138,65 @@ fn build_command_string(args: &[OsString]) -> String {
     format!("git {joined}")
 }
 
+fn build_git_command(
+    dir: &Path,
+    args: &[OsString],
+    env: Option<&[(OsString, OsString)]>,
+) -> (Command, String) {
+    let mut command = Command::new("git");
+    configure_noninteractive_git_env(&mut command);
+    command.current_dir(dir);
+    if let Some(envs) = env {
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+    }
+    command.args(args);
+    (command, build_command_string(args))
+}
+
 struct GitRun {
     command: String,
     output: std::process::Output,
+}
+
+pub(crate) fn configure_noninteractive_git_env(command: &mut Command) {
+    command
+        .env("GIT_EDITOR", NONINTERACTIVE_GIT_EDITOR)
+        .env("GIT_SEQUENCE_EDITOR", NONINTERACTIVE_GIT_EDITOR);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_git_command;
+    use pretty_assertions::assert_eq;
+    use std::ffi::OsStr;
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    #[test]
+    fn git_commands_disable_interactive_editors() {
+        let (command, command_string) = build_git_command(
+            Path::new("."),
+            &[
+                OsString::from("-c"),
+                OsString::from("core.hooksPath=/dev/null"),
+                OsString::from("rebase"),
+                OsString::from("--continue"),
+            ],
+            /*env*/ None,
+        );
+
+        assert_eq!(
+            command_string,
+            "git -c core.hooksPath=/dev/null rebase --continue"
+        );
+        assert_eq!(
+            command.get_envs().collect::<Vec<_>>(),
+            vec![
+                (OsStr::new("GIT_EDITOR"), Some(OsStr::new("true"))),
+                (OsStr::new("GIT_SEQUENCE_EDITOR"), Some(OsStr::new("true"))),
+            ]
+        );
+    }
 }

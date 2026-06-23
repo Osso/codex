@@ -12,10 +12,10 @@ use crate::bottom_pane::slash_commands::BuiltinCommandFlags;
 use crate::bottom_pane::slash_commands::ServiceTierCommand;
 use crate::bottom_pane::slash_commands::SlashCommandItem;
 use crate::bottom_pane::slash_commands::find_slash_command;
-use crate::slash_command_handler::SlashCommandAction;
-use crate::slash_command_handler::SlashCommandHandler;
 use crate::goal_display::GOAL_USAGE;
 use crate::goal_files::GoalDraft;
+use crate::slash_command_handler::SlashCommandAction;
+use crate::slash_command_handler::SlashCommandHandler;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SlashCommandDispatchSource {
@@ -370,23 +370,18 @@ impl ChatWidget {
             SlashCommand::RunPlan => {
                 self.dispatch_run_plan(/*plan_file*/ None);
             }
-            SlashCommand::Collab => {
-                if !self.collaboration_modes_enabled() {
-                    self.add_info_message(
-                        "Collaboration modes are disabled.".to_string(),
-                        Some("Enable collaboration modes to use /collab.".to_string()),
-                    );
-                    return;
-                }
-                self.open_collaboration_modes_popup();
-            }
             SlashCommand::Side | SlashCommand::Btw => {
                 self.request_empty_side_conversation(cmd);
             }
             SlashCommand::Agent | SlashCommand::MultiAgents => {
                 self.app_event_tx.send(AppEvent::OpenAgentPicker);
             }
-            SlashCommand::Approvals | SlashCommand::Permissions => {
+            SlashCommand::Agents => {
+                self.app_event_tx.send(AppEvent::ShowAgentsList {
+                    non_final_only: false,
+                });
+            }
+            SlashCommand::Approvals => {
                 self.open_approvals_popup();
             }
             SlashCommand::Sandbox => {
@@ -774,6 +769,17 @@ impl ChatWidget {
                 "verbose" => self.add_mcp_output(McpServerStatusDetail::Full),
                 _ => self.add_error_message("Usage: /mcp [verbose]".to_string()),
             },
+            SlashCommand::Agents => match trimmed.to_ascii_lowercase().as_str() {
+                "" | "all" => self.app_event_tx.send(AppEvent::ShowAgentsList {
+                    non_final_only: false,
+                }),
+                "non-final" | "non_final" | "running" => {
+                    self.app_event_tx.send(AppEvent::ShowAgentsList {
+                        non_final_only: true,
+                    });
+                }
+                _ => self.add_error_message("Usage: /agents [all|non-final]".to_string()),
+            },
             SlashCommand::Keymap => match trimmed.to_ascii_lowercase().as_str() {
                 "" => self.open_keymap_picker(),
                 "debug" => {
@@ -1142,6 +1148,7 @@ impl ChatWidget {
             | SlashCommand::Usage
             | SlashCommand::DebugConfig
             | SlashCommand::Ps
+            | SlashCommand::Agents
             | SlashCommand::Stop
             | SlashCommand::MemoryDrop
             | SlashCommand::MemoryUpdate
@@ -1171,7 +1178,6 @@ impl ChatWidget {
             | SlashCommand::Plan
             | SlashCommand::Goal
             | SlashCommand::RunPlan
-            | SlashCommand::Collab
             | SlashCommand::Side
             | SlashCommand::Btw
             | SlashCommand::Keymap
@@ -1194,8 +1200,7 @@ impl ChatWidget {
             | SlashCommand::Title
             | SlashCommand::Statusline
             | SlashCommand::Theme
-            | SlashCommand::Pets
-            | SlashCommand::Permissions => QueueDrain::Stop,
+            | SlashCommand::Pets => QueueDrain::Stop,
         }
     }
 
@@ -1263,7 +1268,7 @@ mod tests {
         let plan_path = temp.path().join("PLAN.md");
         fs::write(
             &plan_path,
-            "# Plan\n- [x] done\n- [ ] next item\n* [ ] later item\n",
+            "# Plan\n- [x] done\n* [x] also done\n- [ ] next item\n* [ ] later item\n",
         )
         .expect("write plan");
 

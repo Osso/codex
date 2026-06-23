@@ -70,6 +70,7 @@ fn user_positions_iter(cells: &[Arc<dyn HistoryCell>]) -> impl Iterator<Item = u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_event_sender::AppEventSender;
     use crate::history_cell::AgentMessageCell;
     use ratatui::prelude::Line;
 
@@ -101,6 +102,30 @@ mod tests {
                 .map(|item| item.name.as_str())
                 .collect::<Vec<_>>(),
             vec!["first prompt", "second prompt with details"]
+        );
+    }
+
+    #[test]
+    fn backtrack_picker_item_action_sends_backtrack_selection() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app_event_tx = AppEventSender::new(tx);
+        let items = backtrack_picker_items(&[user_cell("restore this prompt")]);
+
+        (items[0].actions[0])(&app_event_tx);
+
+        let event = rx.try_recv().expect("selection action should send event");
+        let AppEvent::ApplyBacktrackSelection(selection) = event else {
+            panic!("expected ApplyBacktrackSelection");
+        };
+        assert_eq!(
+            selection,
+            BacktrackSelection {
+                nth_user_message: 0,
+                prefill: "restore this prompt".to_string(),
+                text_elements: Vec::new(),
+                local_image_paths: Vec::new(),
+                remote_image_urls: Vec::new(),
+            }
         );
     }
 }

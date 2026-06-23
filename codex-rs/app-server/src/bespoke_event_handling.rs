@@ -223,6 +223,15 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .send_server_notification(ServerNotification::McpServerStatusUpdated(notification))
                 .await;
         }
+        EventMsg::McpStartupComplete(complete) => {
+            for notification in mcp_startup_complete_notifications(&conversation_id, complete) {
+                outgoing
+                    .send_server_notification(ServerNotification::McpServerStatusUpdated(
+                        notification,
+                    ))
+                    .await;
+            }
+        }
         EventMsg::Warning(warning_event) => {
             let notification = WarningNotification {
                 thread_id: Some(conversation_id.to_string()),
@@ -1279,6 +1288,50 @@ pub(crate) async fn apply_bespoke_event_handling(
     }
 }
 
+fn mcp_startup_complete_notifications(
+    thread_id: &ThreadId,
+    complete: codex_protocol::protocol::McpStartupCompleteEvent,
+) -> Vec<McpServerStatusUpdatedNotification> {
+    let thread_id = Some(thread_id.to_string());
+    complete
+        .ready
+        .into_iter()
+        .map(|name| {
+            mcp_server_status_updated(thread_id.clone(), name, McpServerStartupState::Ready, None)
+        })
+        .chain(complete.failed.into_iter().map(|failure| {
+            mcp_server_status_updated(
+                thread_id.clone(),
+                failure.server,
+                McpServerStartupState::Failed,
+                Some(failure.error),
+            )
+        }))
+        .chain(complete.cancelled.into_iter().map(|name| {
+            mcp_server_status_updated(
+                thread_id.clone(),
+                name,
+                McpServerStartupState::Cancelled,
+                None,
+            )
+        }))
+        .collect()
+}
+
+fn mcp_server_status_updated(
+    thread_id: Option<String>,
+    name: String,
+    status: McpServerStartupState,
+    error: Option<String>,
+) -> McpServerStatusUpdatedNotification {
+    McpServerStatusUpdatedNotification {
+        thread_id,
+        name,
+        status,
+        error,
+    }
+}
+
 async fn handle_turn_diff(
     conversation_id: ThreadId,
     event_turn_id: &str,
@@ -2228,6 +2281,48 @@ mod tests {
             OutgoingEnvelope::Broadcast { message } => Ok(message),
             OutgoingEnvelope::ToConnection { message, .. } => Ok(message),
         }
+    }
+
+    #[test]
+    fn mcp_startup_complete_summary_becomes_terminal_status_notifications() -> Result<()> {
+        let thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000123")?;
+        let notifications = mcp_startup_complete_notifications(
+            &thread_id,
+            codex_protocol::protocol::McpStartupCompleteEvent {
+                ready: vec!["alpha".to_string()],
+                failed: vec![codex_protocol::protocol::McpStartupFailure {
+                    server: "beta".to_string(),
+                    error: "handshake failed".to_string(),
+                }],
+                cancelled: vec!["gamma".to_string()],
+            },
+        );
+
+        assert_eq!(
+            notifications,
+            vec![
+                McpServerStatusUpdatedNotification {
+                    thread_id: Some(thread_id.to_string()),
+                    name: "alpha".to_string(),
+                    status: McpServerStartupState::Ready,
+                    error: None,
+                },
+                McpServerStatusUpdatedNotification {
+                    thread_id: Some(thread_id.to_string()),
+                    name: "beta".to_string(),
+                    status: McpServerStartupState::Failed,
+                    error: Some("handshake failed".to_string()),
+                },
+                McpServerStatusUpdatedNotification {
+                    thread_id: Some(thread_id.to_string()),
+                    name: "gamma".to_string(),
+                    status: McpServerStartupState::Cancelled,
+                    error: None,
+                },
+            ]
+        );
+
+        Ok(())
     }
 
     #[test]

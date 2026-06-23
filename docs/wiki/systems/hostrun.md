@@ -32,10 +32,10 @@ change is needed inside Codex, update Codex's `hostrun` dependency and rebuild
 `/home/osso/.cargo/bin/codex`; rebuilding only the standalone MCP binaries leaves
 Codex sessions on the old embedded runtime.
 
-As of commit `4cbc3b0d24`, the local Codex fork points `hostrun` at the sibling
-`/home/osso/Repos/hostrun` checkout so local Hostrun changes such as
-`tools.require('sheetjs')` are picked up by `hostrun_eval`. The adapter regression
-test is `executor_loads_sheetjs_through_tools_require`.
+The current local Codex fork points `hostrun` at the sibling
+`/home/osso/Repos/hostrun` checkout so local Hostrun changes are picked up by
+`hostrun_eval`. The focused adapter tests are run with
+`just test -p codex-hostrun-adapter`.
 
 ## Approval Boundary
 
@@ -49,9 +49,11 @@ embedded capability bridge:
   approved session is dropped.
 
 In pending-approval mode, host operations return structured approval requests.
-The standalone stdio MCP server uses this mode by default. In auto-approved
-Codex tool execution mode, the same request payloads are executed after the
-outer tool invocation has passed Codex's approval layer.
+The standalone stdio MCP binary runs in AutoApprove mode because stdio MCP has no
+follow-up approval channel back into Hostrun; Claude Code and Codex are expected
+to gate MCP tool calls before invoking `hostrun_eval`. Codex's native adapter
+links the Hostrun library directly and maps Hostrun output into Codex
+exec/progress display events.
 
 ## Command Builders
 
@@ -91,7 +93,9 @@ stream handles, `.wait()`, and `.kill()`.
 `http.request(method, url, options)` backs `http.get/post/put/patch/delete/head`.
 Options support query params, headers, bearer/basic auth, JSON/form/raw/file
 bodies, response text/json/bytes/save handling, timeout, retry count, redirect
-policy, TLS `acceptInvalidCerts`, and `throwOnError`.
+policy, TLS `acceptInvalidCerts`, and `throwOnError`. Runtime tests cover
+timeout, retry, and redirect behavior; TLS option coverage is currently metadata
+only.
 
 Sensitive auth fields and headers are redacted from approval metadata before
 they are shown to the model.
@@ -124,6 +128,6 @@ committing.
 ## Specs And Tests
 
 The behavioral spec lives in `docs/specs/hostrun.md`. Most behavior is tested in
-`/home/osso/Repos/hostrun/src/*_tests.rs`; command execution tests cover captures,
-redirects, stdin sources, stream piping, command graph status, and structured
-output parsing.
+`/home/osso/Repos/hostrun/src/*_tests.rs`; current focused coverage includes
+extraction boundary tests, cwd resolution tests, command execution tests, HTTP
+execution tests, and session/approval metadata tests.

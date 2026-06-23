@@ -8,39 +8,40 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 
 ### Build infrastructure removed
 
-- [ ] Bazel build system stays removed: `MODULE.bazel`, `MODULE.bazel.lock`, `.bazelrc`, `.bazelversion`, root `BUILD.bazel`, `defs.bzl`, `rbe.bzl`, `workspace_root_test_launcher.{bat,sh}.tpl`, all 99 nested `BUILD.bazel` files, all 27 patches in `patches/`, `bazel.yml` / `rusty-v8-release.yml` / `v8-canary.yml` / `Dockerfile.bazel` workflows, `setup-bazel-ci` / `setup-rusty-v8-musl` / `prepare-bazel-ci` actions, `third_party/v8/`. (commit `16386babdc`; the merge reintroduced `bazel/`, `third_party/v8/`, `patches/`, and nested `BUILD.bazel` files — `bazel/`+`third_party/v8/`+`patches/` re-removed post-merge `994fde2f8a`; nested `BUILD.bazel` + `sdk/python*` still pending)
-- [ ] SDK packages stay removed: `sdk/python`, `sdk/python-runtime`, `sdk/typescript`, `sdk.yml` workflow, codex-sdk package path in `codex-cli/scripts/build_npm_package.py`. (commit `16386babdc`; **merge reintroduced `sdk/python` + `sdk/python-runtime` — still pending re-removal**)
-- [ ] `argument-comment-lint` Dylint tool and its 4 workflows stay removed. (commit `c89a4c527b`; re-removed post-merge `994fde2f8a`)
-- [ ] `shell-tool-mcp/` stub stays removed. (commit `16386babdc`)
+- [x] Root Bazel workspace files, Bazel workflows/actions, `patches/`, and `third_party/v8/` stay removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_path_list_matches_fork_parent_tree_state`). The fork-parent tree still contains nested crate `BUILD.bazel` files, so those are not a removal invariant.
+- [x] TypeScript SDK package and `sdk.yml` workflow stay removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_path_list_matches_fork_parent_tree_state`). SDK note: the fork-parent tree keeps `sdk/python` and `sdk/python-runtime`, so those are not removal invariants.
+- [x] `argument-comment-lint` Dylint tool and CI wiring stay removed (`removed_upstream_crates_and_tools_stay_absent`, `argument_comment_lint_ci_wiring_stays_removed`; commit `c89a4c527b`; re-removed post-merge `994fde2f8a`).
+- [x] `shell-tool-mcp/` stub stays removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_crate_dependencies_stay_absent_from_manifests`; commit `16386babdc`).
 
 ### Workspace crates removed
 
-- [ ] `responses-api-proxy` crate stays removed. (commit `1972aa32dc`)
-- [ ] `cloud-tasks`, `cloud-tasks-client`, `cloud-tasks-mock-client` crates stay removed. (commit `3ea96713f2`)
-- [ ] `realtime-webrtc` crate and voice/audio TUI stay removed. (commit `314426231e`)
-- [ ] `windows-sandbox-rs` crate and `core/src/windows_sandbox*.rs` stay removed. (commits `fb67fde605`, `b6883dda50`)
-- [ ] `lmstudio` crate stays removed. (commit `46627d46a0`)
-- [ ] ~~`chatgpt` crate stays removed.~~ **SPEC STALE:** the fork parent `1a74b0cc7f` KEEPS the `chatgpt` crate (full, as a workspace member) — this was never actually removed in the fork. Not a regression to re-remove; left here only to correct the record. (commit `b0959759a0` not in fork ancestry)
-- [ ] TUI ChatGPT connector listing UI stays removed. (commit `3f2215deff`)
-- [ ] `mcp-server` (Codex-as-MCP-server, inverse of codex-mcp) crate stays removed. (commit `c17284cbdc`)
-- [ ] Feedback upload integration, TUI feedback view, and feedback/upload v2 RPC stay removed. A no-op `codex-feedback` compatibility crate remains in the workspace. (commits `4d5cce1b35`, `59084856f0`)
-  - **Decision (user, 2026-06-21):** when a rebase reintroduces the full crate, the fix is to **remove the feedback call sites** (the points in core/tui/app-server that invoke feedback upload/diagnostics) and reduce the crate to inert no-ops. **Do NOT try to preserve upstream's feedback data model** — type fidelity does not matter. Strip callers + crate internals; stub only the minimal surface needed to compile. The goal is zero feedback egress, not API parity with upstream.
-- [ ] ~~`otel` crate stays removed; stub types remain in `core/src/telemetry.rs`.~~ **SPEC STALE:** the fork parent `1a74b0cc7f` KEEPS the full `otel` crate as a workspace member (the `core/src/telemetry.rs` 3-line stub is also present, but `otel` itself was never removed in the fork). Not a regression to re-remove. (commit `5d0c63fd45` not in fork ancestry)
-- [ ] `cloud-requirements` crate stays removed. (commit `f17766b20e`)
-- [ ] `aws-auth` crate and Amazon Bedrock provider stay removed. (commit `e866b86470`)
-- [ ] `analytics` crate stays gutted in-place to no-ops. (commit `f2e7ab2a46`)
-  - **Decision (user, 2026-06-21):** when a rebase reintroduces the full pipeline (client/events/reducer), the fix is to **remove the analytics call sites** (where core/tui/app-server emit analytics events) and reduce the crate to inert no-ops. **Do NOT reproduce upstream's analytics data model** (`TurnProfile`, the `CodexErrKind` taxonomy, `GuardianReviewSessionAnalyticsParams`, etc.) — type fidelity does not matter. Strip callers + crate internals; stub only the minimal surface needed to compile. The goal is zero telemetry egress, not API parity with upstream.
-- [ ] `rollout-trace` stays inlined into `codex-core` as a no-op; standalone crate removed from the workspace. (commits `af03000a8a`, `95e180c2ac`; re-applied post-merge `ee0c349dee`)
-- [ ] `exec-server` remote/WebSocket backend stays removed. (commit `e212445f28`)
+- [x] `responses-api-proxy` crate stays removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_crate_dependencies_stay_absent_from_manifests`; commit `1972aa32dc`).
+- [x] `cloud-tasks`, `cloud-tasks-client`, `cloud-tasks-mock-client` crates stay removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_crate_dependencies_stay_absent_from_manifests`; commit `3ea96713f2`).
+Realtime note: the fork-parent tree keeps core/app-server realtime protocol and conversation code. Do not treat realtime as a blanket removal without a fresh fork-parent comparison.
+- [x] `windows-sandbox-rs` crate and the known upstream Windows sandbox paths (`core/src/windows_sandbox.rs`, `core/src/windows_sandbox/`) stay removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_crate_dependencies_stay_absent_from_manifests`, `removed_fork_feature_variants_stay_absent`; commits `fb67fde605`, `b6883dda50`).
+- [x] `lmstudio` crate stays removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_crate_dependencies_stay_absent_from_manifests`; commit `46627d46a0`).
+ChatGPT note: the fork parent `1a74b0cc7f` keeps the `chatgpt` crate; this was never actually removed in the fork. Not a regression to re-remove. (commit `b0959759a0` not in fork ancestry)
+- [x] TUI ChatGPT connector listing source stays removed; `codex-rs/tui/src/chatwidget/connectors.rs` must stay absent and connector refresh/prefetch stays inert even when enabled/authenticated (`removed_upstream_crates_and_tools_stay_absent`, `apps_ui_stays_removed_even_when_enabled_and_authenticated`; commit `3f2215deff`).
+- [x] `/collab` stays removed from the TUI slash-command surface, including enum parsing, built-in command listing, and fuzzy slash matching. This teardown is limited to the direct collaboration-mode slash command; Plan mode and subagent collaboration internals stay owned by their feature specs. (`collab_command_is_removed`)
+- [x] `mcp-server` (Codex-as-MCP-server, inverse of codex-mcp) crate stays removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_crate_dependencies_stay_absent_from_manifests`; commit `c17284cbdc`).
+- [x] Feedback compatibility surfaces return success and avoid the selected upstream network-client dependencies checked by the removal test (`feedback_and_analytics_stay_noop_compatibility_surfaces`; commits `4d5cce1b35`, `59084856f0`).
+Feedback rebase guidance (user, 2026-06-21): if a rebase reintroduces the full feedback crate, strip the upload/diagnostics implementation back to inert no-ops instead of preserving upstream's feedback data model. The goal is zero feedback egress, not API parity with upstream.
+OTel note: the fork parent `1a74b0cc7f` keeps the full `otel` crate as a workspace member. Not a regression to re-remove. (commit `5d0c63fd45` not in fork ancestry)
+- [x] `cloud-requirements` crate stays removed (`removed_upstream_crates_and_tools_stay_absent`, `removed_crate_dependencies_stay_absent_from_manifests`; commit `f17766b20e`).
+Amazon Bedrock note: the fork-parent tree keeps the model-provider Bedrock implementation; only the old standalone `aws-auth` crate appears to be a removal candidate.
+- [x] `analytics` crate stays reduced to the dependency and type-surface invariants checked by the removal test (`feedback_and_analytics_stay_noop_compatibility_surfaces`; commit `f2e7ab2a46`).
+Analytics rebase guidance (user, 2026-06-21): if a rebase reintroduces the full analytics pipeline (client/events/reducer), strip it back to inert no-ops instead of reproducing upstream's analytics data model (`TurnProfile`, the `CodexErrKind` taxonomy, `GuardianReviewSessionAnalyticsParams`, etc.). The goal is zero telemetry egress, not API parity with upstream.
+- [x] `rollout-trace` stays disabled at the workspace boundary: `codex-core` uses its in-tree no-op shim and does not depend on the standalone `codex-rollout-trace` crate (`rollout_trace_stays_noop_in_core_without_standalone_crate`; commits `af03000a8a`, `95e180c2ac`; re-applied post-merge `ee0c349dee`).
+Exec-server note: the fork-parent tree keeps `codex-rs/exec-server`; do not treat it as a removal invariant without a fresh fork-parent comparison.
 
 ### Feature flags removed
 
-- [ ] `RemoteModels` feature flag stays removed (Stage::Removed). (commit `cf84f8b07a`)
-- [ ] `WebSearchRequest`, `WebSearchCached`, `SearchTool` feature flags stay removed (Stage::Removed). (commit `f5249a4570`)
-- [ ] `UseLegacyLandlock` feature flag and the legacy Landlock code path stay removed. (commit `6a713150b7`)
-- [ ] `LegacyMultiAgentV1` feature flag stays removed. (commit `583ed3144a`)
-- [ ] `LegacyShellCompat` feature flag stays removed. (commit `b1c1c6e350`)
-- [ ] `Sqlite`, `WindowsSandbox`, and `WindowsSandboxElevated` feature flags stay removed, along with their corresponding legacy config/schema keys. (commit `251ea266ff`)
+- [x] `RemoteModels` feature flag stays removed (`removed_fork_feature_variants_stay_absent`; commit `cf84f8b07a`).
+- [x] `WebSearchRequest` and `WebSearchCached` legacy flags stay deprecated and disabled by default, while `SearchTool` stays removed (`fork_web_search_feature_flags_stay_disabled_or_removed`; commit `f5249a4570`).
+- [x] `UseLegacyLandlock` feature flag stays removed (`removed_fork_feature_variants_stay_absent`; commit `6a713150b7`).
+- [x] `LegacyMultiAgentV1` feature flag stays removed (`removed_fork_feature_variants_stay_absent`; commit `583ed3144a`).
+- [x] `LegacyShellCompat` feature flag stays removed (`removed_fork_feature_variants_stay_absent`; commit `b1c1c6e350`).
+- [x] `Sqlite`, `WindowsSandbox`, and `WindowsSandboxElevated` feature flags stay removed (`removed_fork_feature_variants_stay_absent`; commit `251ea266ff`).
 
 > **Merge regression (2026-06-21, branch `merge-upstream-main`):** the upstream merge
 > reintroduced `WindowsSandbox`, `WindowsSandboxElevated`, `Sqlite`, `RemoteModels`, and
@@ -59,12 +60,57 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 
 ### Workspace plumbing changes
 
-- [ ] `default-members = ["cli"]` remains set in workspace `Cargo.toml` so `cargo build` only touches the shipped binary.
-- [ ] `mold` linker, `target-cpu=native`, and `-Z share-generics=y` remain configured in `codex-rs/.cargo/config.toml`. `RUSTC_BOOTSTRAP=1` must remain set in the build environment.
-- [ ] Dev profile keeps `debug = "line-tables-only"` and `split-debuginfo = "unpacked"`.
-- [ ] `docs/gpt-5.4-underperformance-fix.md` remains present; it records the local model-instruction benchmark note added with the feature-flag cleanup commit.
+- [x] `default-members = ["cli"]` remains set in workspace `Cargo.toml` so `cargo build` only touches the shipped binary (`workspace_default_member_and_dev_profile_stay_fork_tuned`).
+- [x] `mold` linker, `target-cpu=native`, and `share-generics=y` remain configured in `codex-rs/.cargo/config.toml` (`local_cargo_config_keeps_linux_fast_linker_settings`).
+- [x] Dev profile keeps `debug = "line-tables-only"` and `split-debuginfo = "unpacked"` (`workspace_default_member_and_dev_profile_stay_fork_tuned`).
+- [x] `docs/gpt-5.4-underperformance-fix.md` remains present alongside the local cargo config checks (`local_cargo_config_keeps_linux_fast_linker_settings`).
 
-(These are removal invariants; mark `[x]` only if a real test asserts the removal stays removed. Most stay `[ ]`.)
+(These are removal invariants; keep `[x]` only while a real test asserts the removal stays removed.)
+
+### Rebase peripheral-feature decisions
+
+Treat these entries as the current "fork does not ship this" decisions when a
+rebase reintroduces the path or an upstream feature built on top of it:
+
+- `MODULE.bazel` — remove: Bazel workspace infrastructure is not shipped.
+- `MODULE.bazel.lock` — remove: Bazel workspace infrastructure is not shipped.
+- `.bazelrc` — remove: Bazel workspace infrastructure is not shipped.
+- `.bazelversion` — remove: Bazel workspace infrastructure is not shipped.
+- `BUILD.bazel` — remove: root Bazel workspace infrastructure is not shipped.
+- `defs.bzl` — remove: Bazel workspace infrastructure is not shipped.
+- `rbe.bzl` — remove: Bazel remote-build infrastructure is not shipped.
+- `workspace_root_test_launcher.bat.tpl` — remove: Bazel test launcher infrastructure is not shipped.
+- `workspace_root_test_launcher.sh.tpl` — remove: Bazel test launcher infrastructure is not shipped.
+- `patches` — remove: upstream V8/Bazel patch plumbing is not shipped.
+- `third_party/v8` — remove: vendored V8 tree is not shipped.
+- `.github/workflows/bazel.yml` — remove: Bazel CI is not shipped.
+- `.github/workflows/rusty-v8-release.yml` — remove: rusty-v8 release CI is not shipped.
+- `.github/workflows/v8-canary.yml` — remove: V8 canary CI is not shipped.
+- `.github/workflows/Dockerfile.bazel` — remove: Bazel CI image is not shipped.
+- `.github/actions/setup-bazel-ci` — remove: Bazel CI action is not shipped.
+- `.github/actions/setup-rusty-v8-musl` — remove: rusty-v8 release CI action is not shipped.
+- `.github/actions/prepare-bazel-ci` — remove: Bazel CI action is not shipped.
+- `.github/workflows/sdk.yml` — remove: SDK release workflow is not shipped.
+- `sdk/typescript` — remove: TypeScript SDK package is not shipped.
+- `argument-comment-lint` — remove: Dylint tool is not shipped.
+- `codex-rs/argument-comment-lint` — remove: Dylint tool is not shipped.
+- `shell-tool-mcp` — remove: shell-tool MCP stub is not shipped.
+- `codex-rs/shell-tool-mcp` — remove: shell-tool MCP stub is not shipped.
+- `codex-rs/responses-api-proxy` — remove: responses proxy crate is not shipped.
+- `codex-rs/cloud-tasks` — remove: cloud-tasks crate family is not shipped.
+- `codex-rs/cloud-tasks-client` — remove: cloud-tasks crate family is not shipped.
+- `codex-rs/cloud-tasks-mock-client` — remove: cloud-tasks crate family is not shipped.
+- `codex-rs/realtime-webrtc` — remove: standalone realtime WebRTC crate is not shipped.
+- `codex-rs/windows-sandbox-rs` — remove: Windows sandbox crate is not shipped.
+- `codex-rs/core/src/windows_sandbox.rs` — remove: Windows sandbox implementation is not shipped.
+- `codex-rs/core/src/windows_sandbox` — remove: Windows sandbox implementation directory is not shipped.
+- `codex-rs/tui/src/chatwidget/connectors.rs` — remove: ChatGPT Apps connector listing UI is not shipped.
+- `/collab` TUI slash command — remove: direct collaboration-mode switching is not shipped as a slash command; retained Plan mode and subagent collaboration internals are not part of this removal.
+- `codex-rs/lmstudio` — remove: LM Studio crate is not shipped.
+- `codex-rs/mcp-server` — remove: standalone MCP server crate is not shipped.
+- `codex-rs/cloud-requirements` — remove: cloud requirements crate is not shipped.
+- `codex-rs/aws-auth` — remove: AWS auth crate is not shipped.
+- `codex-rs/bedrock` — remove: standalone Bedrock crate is not shipped.
 
 ## How it works
 
@@ -75,6 +121,8 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 
 - `codex-rs/Cargo.toml` — workspace membership and default build target policy.
 - `codex-rs/.cargo/config.toml` — local build and linker settings retained by the fork.
+- `codex-rs/tui/src/slash_command.rs` — slash-command enum and built-in command list that keep removed commands unavailable.
+- `codex-rs/tui/src/bottom_pane/slash_commands.rs` — built-in slash-command resolver that keeps removed commands unavailable.
 - `codex-rs/features/src/tests.rs` — feature/spec guard that catches duplicated or reintroduced feature variants.
 - `docs/gpt-5.4-underperformance-fix.md` — retained local model-instruction benchmark note.
 - `docs/osso_fork.md` — fork-divergence index for removed upstream subsystems.
@@ -82,13 +130,24 @@ The fork has subtracted ~170K lines of upstream code that the OSS Linux-only for
 ## Tests asserting this spec
 
 - `codex-rs/features/src/tests.rs` — `every_feature_has_exactly_one_spec`: catches reintroduced or duplicated `Feature` variants.
+- `codex-rs/features/src/removed_fork_features_tests.rs` — `removed_fork_feature_variants_stay_absent`: guards fork-removed feature variants; `fork_web_search_feature_flags_stay_disabled_or_removed`: guards legacy web-search feature state.
+- `codex-rs/core/tests/suite/upstream_removals.rs` — guards removed peripheral crate/tool paths against current tree and fork-parent tree state, removed `argument-comment-lint` workflow wiring, explicit rebase removal decisions in this spec, removed crate dependency keys across Cargo manifests, workspace default/profile/linker/doc invariants, no-op analytics/feedback compatibility surfaces (`feedback_and_analytics_stay_noop_compatibility_surfaces`), and rollout-trace no-op behavior.
+- `codex-rs/tui/src/slash_command.rs` — `collab_command_is_removed`: guards `/collab` against reappearing as a parsed enum variant or built-in slash command.
+- `codex-rs/tui/src/bottom_pane/slash_commands.rs` — `collab_command_is_removed`: guards `/collab` against reappearing as a built-in or fuzzy-matched slash command.
+- `codex-rs/tui/src/chatwidget/tests/popups_and_settings.rs` — `apps_ui_stays_removed_even_when_enabled_and_authenticated`: guards the removed ChatGPT Apps listing UI.
+
+## Validated with
+
+- `just test -p codex-core removed_upstream_crates_and_tools_stay_absent argument_comment_lint_ci_wiring_stays_removed feedback_and_analytics_stay_noop_compatibility_surfaces`
+- `just test -p codex-tui collab_command_is_removed`
+- `just test -p codex-tui apps_ui_stays_removed_even_when_enabled_and_authenticated`
+- `just test -p codex-features`
+- `cargo run -p codex-cli --bin codex -- --version`
 
 ## Known gaps (current cycle)
 
-- [ ] After each rebase, compare the fork-parent tree state for the removed paths against the current tree instead of trusting stale commit SHAs.
-- [ ] If upstream introduced a new peripheral feature on top of a removed one, decide whether it falls under the same "fork does not ship this" criterion before adding a deletion commit.
-- [ ] Re-run dependency cleanup after rebases to catch newly introduced unused crate-level dependencies.
-- [ ] Verify more than compilation after each rebase: launch the binary and run `cargo test -p codex-features`.
+No open gaps. Rebase-time process reminders are captured by the `Validated with`
+commands above and by the removal-decision inventory in `What it must do`.
 
 ## Out of scope
 

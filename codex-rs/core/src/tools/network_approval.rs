@@ -522,17 +522,19 @@ impl NetworkApprovalService {
             session
                 .request_command_approval(
                     turn_context.as_ref(),
-                    guardian_approval_id,
-                    /*approval_id*/ None,
-                    /*environment_id*/ None,
-                    prompt_command,
-                    #[allow(deprecated)]
-                    turn_context.cwd.clone(),
-                    Some(prompt_reason),
-                    Some(network_approval_context.clone()),
-                    /*proposed_execpolicy_amendment*/ None,
-                    /*additional_permissions*/ None,
-                    available_decisions,
+                    crate::session::CommandApprovalRequest {
+                        call_id: guardian_approval_id,
+                        approval_id: None,
+                        environment_id: None,
+                        command: prompt_command,
+                        #[allow(deprecated)]
+                        cwd: turn_context.cwd.clone(),
+                        reason: Some(prompt_reason),
+                        network_approval_context: Some(network_approval_context.clone()),
+                        proposed_execpolicy_amendment: None,
+                        additional_permissions: None,
+                        available_decisions,
+                    },
                 )
                 .await
         };

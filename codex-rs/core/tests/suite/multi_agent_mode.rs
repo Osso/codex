@@ -352,6 +352,10 @@ async fn explicit_multi_agent_mode_is_retained_without_multi_agent_v2() -> Resul
                 .features
                 .enable(Feature::MultiAgentMode)
                 .expect("test config should allow feature update");
+            config
+                .features
+                .disable(Feature::MultiAgentV2)
+                .expect("test config should allow feature update");
         })
         .build(&server)
         .await?;

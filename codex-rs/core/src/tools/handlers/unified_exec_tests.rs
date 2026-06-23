@@ -261,6 +261,37 @@ async fn exec_command_pre_tool_use_payload_uses_raw_command() {
 }
 
 #[tokio::test]
+async fn exec_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields()
+-> anyhow::Result<()> {
+    let payload = ToolPayload::Function {
+        arguments: serde_json::json!({
+            "cmd": "printf original",
+            "unknown": { "preserve": true },
+        })
+        .to_string(),
+    };
+    let invocation = invocation_for_payload("exec_command", "call-43", payload).await;
+    let handler = ExecCommandHandler::default();
+
+    let invocation = handler.with_updated_hook_input(
+        invocation,
+        serde_json::json!({ "command": "printf rewritten" }),
+    )?;
+    let ToolPayload::Function { arguments } = invocation.payload else {
+        panic!("rewritten exec_command payload should remain function-shaped");
+    };
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&arguments)?,
+        serde_json::json!({
+            "cmd": "printf rewritten",
+            "unknown": { "preserve": true },
+        })
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn exec_command_pre_tool_use_payload_skips_write_stdin() {
     let payload = ToolPayload::Function {
         arguments: serde_json::json!({ "chars": "echo hi" }).to_string(),

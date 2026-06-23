@@ -64,8 +64,8 @@ use codex_core::config::ConfigBuilder;
 use codex_core::config::ConfigOverrides;
 use codex_core::config::ConfigTomlLoadResult;
 use codex_core::config::find_codex_home;
-use codex_core::config::pop_string_cli_override;
 use codex_core::config::load_config_toml_with_layer_stack;
+use codex_core::config::pop_string_cli_override;
 use codex_core::config::resolve_bootstrap_auth_keyring_backend_kind;
 use codex_core::config::resolve_oss_provider;
 use codex_core::config::resolve_profile_v2_config_path;
@@ -314,15 +314,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         "permission_prompt_tool",
     )?);
 
-    let resolved_cwd = match worktree {
-        Some(name) => {
-            let base_dir = cwd.as_deref().unwrap_or_else(|| Path::new("."));
-            Some(codex_git_utils::create_or_reuse_codex_worktree(
-                base_dir, &name,
-            )?)
-        }
-        None => cwd.clone(),
-    };
+    let resolved_cwd = resolve_worktree_cwd_for_startup(worktree.as_deref(), cwd.as_deref())?;
     let config_cwd = match resolved_cwd.as_deref() {
         Some(path) => {
             AbsolutePathBuf::from_absolute_path(canonicalize_existing_preserving_symlinks(path)?)?
@@ -595,6 +587,21 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     })
     .instrument(exec_span)
     .await
+}
+
+fn resolve_worktree_cwd_for_startup(
+    worktree: Option<&str>,
+    cwd: Option<&Path>,
+) -> Result<Option<PathBuf>, codex_git_utils::GitToolingError> {
+    match worktree {
+        Some(name) => {
+            let base_dir = cwd.unwrap_or_else(|| Path::new("."));
+            Ok(Some(codex_git_utils::create_or_reuse_codex_worktree(
+                base_dir, name,
+            )?))
+        }
+        None => Ok(cwd.map(Path::to_path_buf)),
+    }
 }
 
 async fn build_exec_config<BuildConfig, BuildFuture>(
@@ -2007,3 +2014,7 @@ fn build_review_request(args: &ReviewArgs) -> anyhow::Result<ReviewRequest> {
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "worktree_startup_tests.rs"]
+mod worktree_startup_tests;

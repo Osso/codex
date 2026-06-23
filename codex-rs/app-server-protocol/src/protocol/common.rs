@@ -805,7 +805,7 @@ client_request_definitions! {
     TurnSteer => "turn/steer" {
         params: v2::TurnSteerParams,
         inspect_params: true,
-        serialization: thread_id(params.thread_id),
+        serialization: None,
         response: v2::TurnSteerResponse,
     },
     TurnInterrupt => "turn/interrupt" {
@@ -2040,6 +2040,12 @@ mod tests {
             params: v2::ThreadStartParams::default(),
         };
         assert_eq!(thread_start.serialization_scope(), None);
+
+        let turn_steer = ClientRequest::TurnSteer {
+            request_id: request_id(),
+            params: v2::TurnSteerParams::default(),
+        };
+        assert_eq!(turn_steer.serialization_scope(), None);
 
         let command_exec = ClientRequest::OneOffCommandExec {
             request_id: request_id(),

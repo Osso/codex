@@ -125,8 +125,14 @@ fn tool_output_stream(stream: HostrunOutputStream) -> ToolCallOutputStream {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
     use codex_tool_api::ToolCall;
+    use codex_tool_api::ToolCallOutputDelta;
+    use codex_tool_api::ToolCallOutputStream;
     use codex_tool_api::ToolError;
+    use codex_tool_api::ToolExecutionContext;
     use serde_json::json;
 
     use super::HostrunToolConfig;
@@ -150,6 +156,16 @@ mod tests {
                 "additionalProperties": false
             })
         );
+    }
+
+    #[test]
+    fn adapter_uses_standalone_hostrun_checkout_dependency() {
+        let workspace_manifest = include_str!("../../Cargo.toml");
+        let adapter_manifest = include_str!("../Cargo.toml");
+
+        assert!(workspace_manifest.contains("\"hostrun-adapter\""));
+        assert!(workspace_manifest.contains("hostrun = { path = \"../../hostrun\" }"));
+        assert!(adapter_manifest.contains("hostrun = { workspace = true }"));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -269,6 +285,37 @@ mod tests {
                     "truncated": false
                 }
             })
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn executor_forwards_hostrun_output_to_codex_native_output_sink() {
+        let bundle = embedded_hostrun_tool_bundle();
+        let output_deltas = Arc::new(Mutex::new(Vec::new()));
+        let captured_output_deltas = Arc::clone(&output_deltas);
+        let context = ToolExecutionContext::default().with_output_sink(move |delta| {
+            captured_output_deltas
+                .lock()
+                .expect("output deltas lock")
+                .push(delta);
+        });
+
+        let output = bundle
+            .executor()
+            .execute_with_context(
+                call("session-1", "cli.printf('native-display').stdout.text();"),
+                context,
+            )
+            .await
+            .expect("tool output");
+
+        assert_eq!(output["value"]["stdout"], json!("native-display"));
+        assert_eq!(
+            *output_deltas.lock().expect("output deltas lock"),
+            vec![ToolCallOutputDelta {
+                stream: ToolCallOutputStream::Stdout,
+                chunk: b"native-display".to_vec()
+            }]
         );
     }
 

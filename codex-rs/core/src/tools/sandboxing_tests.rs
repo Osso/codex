@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandboxing::SandboxPermissions;
+use crate::session::tests::make_session_and_context;
 use crate::tools::hook_names::HookToolName;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
@@ -7,6 +8,8 @@ use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::protocol::GranularApprovalConfig;
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 #[test]
 fn bash_permission_request_payload_omits_missing_description() {
@@ -207,7 +210,11 @@ fn pre_tool_use_approval_skips_exec_approval_prompt() {
         proposed_execpolicy_amendment: None,
     };
     assert_eq!(
-        apply_pre_tool_use_approval(requirement, /*approved*/ true, /*approval_required*/ false),
+        apply_pre_tool_use_approval(
+            requirement,
+            /*approved*/ true,
+            /*approval_required*/ false
+        ),
         ExecApprovalRequirement::Skip {
             bypass_sandbox: false,
             proposed_execpolicy_amendment: None,
@@ -242,10 +249,50 @@ fn pre_tool_use_ask_forces_exec_approval_prompt() {
         pre_approved: false,
     };
     assert_eq!(
-        apply_pre_tool_use_approval(requirement, /*approved*/ false, /*approval_required*/ true),
+        apply_pre_tool_use_approval(
+            requirement,
+            /*approved*/ false,
+            /*approval_required*/ true
+        ),
         ExecApprovalRequirement::NeedsApproval {
             reason: Some("PreToolUse hook requested approval".to_string()),
             proposed_execpolicy_amendment: None,
         }
+    );
+}
+
+#[tokio::test]
+async fn cached_session_approval_skips_reviewer_fetch() {
+    let (session, _turn) = make_session_and_context().await;
+    let reviewer_fetches = AtomicUsize::new(0);
+
+    let first = with_cached_approval(
+        &session.services,
+        "counting_runtime",
+        vec!["cached-command"],
+        || async {
+            reviewer_fetches.fetch_add(1, Ordering::Relaxed);
+            ReviewDecision::ApprovedForSession
+        },
+    )
+    .await;
+    let second = with_cached_approval(
+        &session.services,
+        "counting_runtime",
+        vec!["cached-command"],
+        || async {
+            reviewer_fetches.fetch_add(1, Ordering::Relaxed);
+            ReviewDecision::ApprovedForSession
+        },
+    )
+    .await;
+
+    assert_eq!(
+        (first, second, reviewer_fetches.load(Ordering::Relaxed)),
+        (
+            ReviewDecision::ApprovedForSession,
+            ReviewDecision::ApprovedForSession,
+            1
+        )
     );
 }

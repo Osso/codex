@@ -21,6 +21,7 @@ use crate::tools::network_approval::NetworkApprovalSpec;
 use crate::tools::runtimes::RuntimePathPrepends;
 #[cfg(unix)]
 use crate::tools::runtimes::apply_zsh_fork_path_prepend;
+use crate::tools::runtimes::command_from_permission_prompt_updated_input;
 use crate::tools::runtimes::disable_powershell_profile_for_elevated_windows_sandbox;
 use crate::tools::runtimes::exec_env_for_sandbox_permissions;
 use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
@@ -36,7 +37,7 @@ use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::tools::sandboxing::managed_network_for_sandbox_permissions;
 use crate::tools::sandboxing::sandbox_permissions_preserving_denied_reads;
-use crate::tools::sandboxing::with_cached_approval;
+use crate::tools::sandboxing::with_cached_command_approval;
 use crate::unified_exec::NoopSpawnLifecycle;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcess;
@@ -52,6 +53,7 @@ use codex_shell_command::powershell::prefix_powershell_script_with_utf8;
 use codex_tools::UnifiedExecShellMode;
 use codex_utils_path_uri::PathUri;
 use futures::future::BoxFuture;
+use serde_json::Value;
 use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 use tracing::error;
@@ -97,6 +99,7 @@ pub struct UnifiedExecApprovalKey {
 pub struct UnifiedExecRuntime<'a> {
     manager: &'a UnifiedExecProcessManager,
     shell_mode: UnifiedExecShellMode,
+    permission_prompt_updated_input: Option<Value>,
 }
 
 fn unified_exec_options(
@@ -136,6 +139,7 @@ impl<'a> UnifiedExecRuntime<'a> {
         Self {
             manager,
             shell_mode,
+            permission_prompt_updated_input: None,
         }
     }
 }
@@ -206,27 +210,37 @@ impl Approvable<UnifiedExecRequest> for UnifiedExecRuntime<'_> {
                 )
                 .await;
             }
-            with_cached_approval(&session.services, "unified_exec", keys, || async move {
-                let available_decisions = None;
-                session
-                    .request_command_approval(
-                        turn,
-                        call_id,
-                        /*approval_id*/ None,
-                        environment_id,
-                        command,
-                        native_cwd,
-                        reason,
-                        ctx.network_approval_context.clone(),
-                        req.exec_approval_requirement
-                            .proposed_execpolicy_amendment()
-                            .cloned(),
-                        req.additional_permissions.clone(),
-                        available_decisions,
-                    )
-                    .await
-            })
-            .await
+            let outcome = with_cached_command_approval(
+                &session.services,
+                "unified_exec",
+                keys,
+                || async move {
+                    let available_decisions = None;
+                    session
+                        .request_command_approval_outcome(
+                            turn,
+                            crate::session::CommandApprovalRequest {
+                                call_id,
+                                approval_id: None,
+                                environment_id,
+                                command,
+                                cwd: native_cwd,
+                                reason,
+                                network_approval_context: ctx.network_approval_context.clone(),
+                                proposed_execpolicy_amendment: req
+                                    .exec_approval_requirement
+                                    .proposed_execpolicy_amendment()
+                                    .cloned(),
+                                additional_permissions: req.additional_permissions.clone(),
+                                available_decisions,
+                            },
+                        )
+                        .await
+                },
+            )
+            .await;
+            self.permission_prompt_updated_input = outcome.updated_input;
+            outcome.decision
         })
     }
 
@@ -292,13 +306,23 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecProcess> for UnifiedExecRunt
         attempt: &SandboxAttempt<'_>,
         ctx: &ToolCtx,
     ) -> Result<UnifiedExecProcess, ToolError> {
-        let base_command = &req.command;
         let session_shell = ctx.session.user_shell();
         let shell = req
             .turn_environment
             .shell
             .as_ref()
             .unwrap_or(session_shell.as_ref());
+        let rewritten_command = self
+            .permission_prompt_updated_input
+            .take()
+            .map(|updated_input| {
+                command_from_permission_prompt_updated_input(&updated_input, shell)
+            })
+            .transpose()?;
+        let base_command = rewritten_command
+            .as_ref()
+            .map(|rewrite| rewrite.command.as_slice())
+            .unwrap_or(req.command.as_slice());
         let environment_is_remote = req.turn_environment.environment.is_remote();
         let shell_snapshot_location = if environment_is_remote {
             None

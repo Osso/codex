@@ -37,6 +37,7 @@ members = [
     "core-api",
     "core-plugins",
     "core-skills",
+    "hostrun-adapter",
     "hooks",
     "secrets",
     "exec",

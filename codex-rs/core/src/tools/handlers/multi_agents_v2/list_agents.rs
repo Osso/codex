@@ -36,12 +36,15 @@ impl Handler {
             .services
             .agent_control
             .register_session_root(session.thread_id, turn.parent_thread_id);
-        let agents = session
+        let mut agents = session
             .services
             .agent_control
             .list_agents(&turn.session_source, args.path_prefix.as_deref())
             .await
             .map_err(collab_spawn_error)?;
+        if let Some(status_filter) = args.status_filter {
+            agents.retain(|agent| status_filter.matches(&agent.agent_status));
+        }
 
         Ok(boxed_tool_output(ListAgentsResult { agents }))
     }
@@ -57,6 +60,32 @@ impl CoreToolRuntime for Handler {
 #[serde(deny_unknown_fields)]
 struct ListAgentsArgs {
     path_prefix: Option<String>,
+    status_filter: Option<StatusFilter>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StatusFilter {
+    Running,
+    Completed,
+    Failed,
+    NonFinal,
+    All,
+}
+
+impl StatusFilter {
+    fn matches(self, status: &AgentStatus) -> bool {
+        match self {
+            Self::Running => matches!(status, AgentStatus::Running),
+            Self::Completed => matches!(status, AgentStatus::Completed(_)),
+            Self::Failed => matches!(status, AgentStatus::Errored(_)),
+            Self::NonFinal => matches!(
+                status,
+                AgentStatus::PendingInit | AgentStatus::Running | AgentStatus::Interrupted
+            ),
+            Self::All => true,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -81,3 +110,7 @@ impl ToolOutput for ListAgentsResult {
         tool_output_code_mode_result(self, "list_agents")
     }
 }
+
+#[cfg(test)]
+#[path = "list_agents_tests.rs"]
+mod tests;

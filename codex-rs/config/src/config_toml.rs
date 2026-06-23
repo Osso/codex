@@ -156,6 +156,10 @@ pub struct ConfigToml {
     /// ARC.
     pub approvals_reviewer: Option<ApprovalsReviewer>,
 
+    /// Optional MCP tool identifier (`mcp__server__tool`) used to prompt for
+    /// approval decisions instead of the built-in approval UI.
+    pub permission_prompt_tool: Option<String>,
+
     /// Optional policy instructions for the guardian auto-reviewer.
     #[serde(default)]
     pub auto_review: Option<AutoReviewToml>,

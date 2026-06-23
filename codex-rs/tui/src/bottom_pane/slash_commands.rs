@@ -215,6 +215,16 @@ mod tests {
     }
 
     #[test]
+    fn collab_command_is_removed() {
+        assert_eq!(find_builtin_command("collab", all_enabled_flags()), None);
+        assert!(!has_slash_command_prefix(
+            "collab",
+            all_enabled_flags(),
+            &[]
+        ));
+    }
+
+    #[test]
     fn service_tier_commands_are_hidden_when_disabled() {
         let mut flags = all_enabled_flags();
         flags.service_tier_commands_enabled = false;

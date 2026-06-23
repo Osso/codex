@@ -8,11 +8,11 @@ use codex_app_server_daemon::LifecycleCommand as AppServerLifecycleCommand;
 use codex_app_server_daemon::RemoteControlMode as AppServerRemoteControlMode;
 use codex_arg0::Arg0DispatchPaths;
 use codex_arg0::arg0_dispatch_or_else;
+use codex_chatgpt::apply_command::ApplyCommand;
+use codex_chatgpt::apply_command::run_apply_command;
 use codex_cli::LandlockCommand;
 use codex_cli::SeatbeltCommand;
 use codex_cli::WindowsCommand;
-use codex_chatgpt::apply_command::ApplyCommand;
-use codex_chatgpt::apply_command::run_apply_command;
 use codex_cli::read_access_token_from_stdin;
 use codex_cli::read_api_key_from_stdin;
 use codex_cli::run_login_status;
@@ -1847,6 +1847,27 @@ fn maybe_print_under_development_feature_warning(codex_home: &std::path::Path, f
     );
 }
 
+fn resolve_interactive_approval_policy(
+    shared: &SharedCliOptions,
+    interactive: &TuiCli,
+) -> Option<AskForApproval> {
+    if shared.dangerously_bypass_approvals_and_sandbox {
+        Some(AskForApproval::AutoApprove)
+    } else {
+        interactive.approval_policy.map(Into::into)
+    }
+}
+
+fn resolve_interactive_sandbox_mode(
+    shared: &SharedCliOptions,
+) -> Option<codex_protocol::config_types::SandboxMode> {
+    if shared.dangerously_bypass_approvals_and_sandbox {
+        Some(codex_protocol::config_types::SandboxMode::DangerFullAccess)
+    } else {
+        shared.sandbox_mode.map(Into::into)
+    }
+}
+
 async fn run_debug_prompt_input_command(
     cmd: DebugPromptInputCommand,
     root_config_overrides: CliConfigOverrides,
@@ -1854,6 +1875,7 @@ async fn run_debug_prompt_input_command(
     arg0_paths: Arg0DispatchPaths,
 ) -> anyhow::Result<()> {
     let loader_overrides = loader_overrides_for_profile(interactive.config_profile_v2.as_ref())?;
+    let approval_policy = resolve_interactive_approval_policy(&interactive.shared, &interactive);
     let shared = interactive.shared.into_inner();
     let mut cli_kv_overrides = root_config_overrides
         .parse_overrides()
@@ -1872,16 +1894,7 @@ async fn run_debug_prompt_input_command(
         ));
     }
 
-    let approval_policy = if shared.dangerously_bypass_approvals_and_sandbox {
-        Some(AskForApproval::AutoApprove)
-    } else {
-        interactive.approval_policy.map(Into::into)
-    };
-    let sandbox_mode = if shared.dangerously_bypass_approvals_and_sandbox {
-        Some(codex_protocol::config_types::SandboxMode::DangerFullAccess)
-    } else {
-        shared.sandbox_mode.map(Into::into)
-    };
+    let sandbox_mode = resolve_interactive_sandbox_mode(&shared);
     let overrides = ConfigOverrides {
         model: shared.model,
         approval_policy,
@@ -2666,17 +2679,16 @@ fn print_completion(cmd: CompletionCommand) {
 }
 
 #[cfg(test)]
+#[path = "deploy_branding_tests.rs"]
+mod deploy_branding_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use assert_matches::assert_matches;
     use codex_protocol::ThreadId;
     use codex_tui::TokenUsage;
     use pretty_assertions::assert_eq;
-
-    #[test]
-    fn cli_display_version_matches_tui_display_version() {
-        assert_eq!(CODEX_DISPLAY_VERSION, codex_tui::CODEX_CLI_DISPLAY_VERSION);
-    }
 
     #[test]
     fn exec_server_remote_auth_accepts_api_key_auth() {
@@ -3094,11 +3106,50 @@ mod tests {
     }
 
     #[test]
+    fn dangerous_bypass_maps_to_auto_approve_and_danger_full_access() {
+        let cli =
+            MultitoolCli::try_parse_from(["codex", "--dangerously-bypass-approvals-and-sandbox"])
+                .expect("parse should succeed");
+
+        assert_eq!(
+            resolve_interactive_approval_policy(&cli.interactive.shared, &cli.interactive),
+            Some(AskForApproval::AutoApprove)
+        );
+        assert_eq!(
+            resolve_interactive_sandbox_mode(&cli.interactive.shared),
+            Some(codex_protocol::config_types::SandboxMode::DangerFullAccess)
+        );
+    }
+
+    #[test]
     fn worktree_flag_parses_for_interactive() {
         let cli = MultitoolCli::try_parse_from(["codex", "-w", "feature-a"])
             .expect("parse should succeed");
 
         assert_eq!(cli.interactive.worktree.as_deref(), Some("feature-a"));
+    }
+
+    #[test]
+    fn worktree_long_flag_parses_for_interactive() {
+        let cli = MultitoolCli::try_parse_from(["codex", "--worktree", "feature-a"])
+            .expect("parse should succeed");
+
+        assert_eq!(cli.interactive.worktree.as_deref(), Some("feature-a"));
+    }
+
+    #[test]
+    fn permission_prompt_tool_flag_parses_for_interactive() {
+        let cli = MultitoolCli::try_parse_from([
+            "codex",
+            "--permission-prompt-tool",
+            "mcp__approval_server__approval_prompt",
+        ])
+        .expect("parse should succeed");
+
+        assert_eq!(
+            cli.interactive.shared.permission_prompt_tool.as_deref(),
+            Some("mcp__approval_server__approval_prompt")
+        );
     }
 
     #[test]

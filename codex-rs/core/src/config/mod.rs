@@ -29,6 +29,7 @@ use codex_config::config_toml::ThreadStoreToml;
 use codex_config::config_toml::validate_model_providers;
 use codex_config::loader::load_config_layers_state;
 use codex_config::loader::project_trust_key;
+use codex_config::parse_tui_hex_color;
 use codex_config::permissions_toml::PermissionsToml;
 use codex_config::sandbox_mode_requirement_for_permission_profile;
 use codex_config::types::ApprovalsReviewer;
@@ -2813,6 +2814,30 @@ fn validate_multi_agent_v2_tool_namespace(namespace: Option<&str>) -> std::io::R
     Ok(())
 }
 
+fn validate_tui_colors(cfg: &ConfigToml) -> std::io::Result<()> {
+    let Some(tui) = &cfg.tui else {
+        return Ok(());
+    };
+
+    validate_tui_color("tui.strong_color", tui.strong_color.as_deref())?;
+    validate_tui_color("tui.code_color", tui.code_color.as_deref())
+}
+
+fn validate_tui_color(field_name: &str, value: Option<&str>) -> std::io::Result<()> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+
+    if parse_tui_hex_color(value).is_some() {
+        return Ok(());
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("{field_name} must be a 6-digit hex color, got `{value}`"),
+    ))
+}
+
 impl Config {
     #[cfg(test)]
     async fn load_from_base_config_with_overrides(
@@ -2850,6 +2875,7 @@ impl Config {
 
         validate_model_providers(&cfg.model_providers)
             .map_err(|message| std::io::Error::new(std::io::ErrorKind::InvalidInput, message))?;
+        validate_tui_colors(&cfg)?;
         // Ensure that every field of ConfigRequirements is applied to the final
         // Config.
         let ConfigRequirements {
@@ -3711,7 +3737,7 @@ impl Config {
             explicit_permission_profile_mode,
             custom_permission_profiles,
             approvals_reviewer: constrained_approvals_reviewer.value(),
-            permission_prompt_tool: permission_prompt_tool_override,
+            permission_prompt_tool: permission_prompt_tool_override.or(cfg.permission_prompt_tool),
             enforce_residency: enforce_residency.value,
             notify: cfg.notify,
             base_instructions,

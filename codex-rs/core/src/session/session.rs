@@ -183,6 +183,10 @@ impl SessionConfiguration {
             service_tier: self.service_tier.clone(),
             approval_policy: self.approval_policy.value(),
             approvals_reviewer: self.approvals_reviewer,
+            permission_prompt_tool: self
+                .original_config_do_not_use
+                .permission_prompt_tool
+                .clone(),
             permission_profile: self.permission_profile(),
             active_permission_profile: self.active_permission_profile(),
             environments: self.environments.clone(),
@@ -1013,6 +1017,9 @@ impl Session {
                 session_telemetry,
                 models_manager: Arc::clone(&models_manager),
                 tool_approvals: Mutex::new(ApprovalStore::default()),
+                permission_prompt_session_rule_cache: Mutex::new(
+                    crate::permission_prompt::PermissionPromptSessionRuleCache::from_config(&config),
+                ),
                 guardian_rejections: Mutex::new(HashMap::new()),
                 guardian_rejection_circuit_breaker: Mutex::new(Default::default()),
                 runtime_handle: tokio::runtime::Handle::current(),

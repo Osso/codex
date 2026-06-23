@@ -1585,6 +1585,30 @@ fn ask_for_approval_granular_round_trips_request_permissions_flag() {
 }
 
 #[test]
+fn ask_for_approval_never_and_auto_approve_remain_distinct() {
+    for (v2_policy, core_policy, wire_value) in [
+        (
+            AskForApproval::Never,
+            CoreAskForApproval::Never,
+            serde_json::json!("never"),
+        ),
+        (
+            AskForApproval::AutoApprove,
+            CoreAskForApproval::AutoApprove,
+            serde_json::json!("auto-approve"),
+        ),
+    ] {
+        assert_eq!(v2_policy.to_core(), core_policy);
+        assert_eq!(AskForApproval::from(core_policy), v2_policy);
+        assert_eq!(serde_json::to_value(v2_policy).unwrap(), wire_value);
+        assert_eq!(
+            serde_json::from_value::<AskForApproval>(wire_value).unwrap(),
+            v2_policy
+        );
+    }
+}
+
+#[test]
 fn ask_for_approval_granular_defaults_missing_optional_flags_to_false() {
     let decoded = serde_json::from_value::<AskForApproval>(serde_json::json!({
         "granular": {

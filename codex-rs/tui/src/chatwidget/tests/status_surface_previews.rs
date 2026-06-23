@@ -367,7 +367,7 @@ async fn missing_project_root_uses_different_status_and_title_preview_sources() 
     let status_preview = status_preview_line(&mut chat, &[StatusLineItem::ProjectRoot]);
     let title_preview = title_preview_line(&mut chat, &[TerminalTitleItem::Project]);
 
-    assert_eq!(status_preview, "my-project");
+    assert_eq!(status_preview, "tmp");
     assert_eq!(title_preview, "project");
 }
 

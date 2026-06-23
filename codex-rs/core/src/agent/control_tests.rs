@@ -63,6 +63,39 @@ fn text_input(text: &str) -> Op {
     .into()
 }
 
+#[test]
+fn require_output_marks_generic_completion_as_failed() {
+    assert_eq!(
+        verified_agent_status(AgentStatus::Completed(Some("Done".to_string())), true),
+        AgentStatus::Errored(REQUIRED_OUTPUT_FAILURE.to_string())
+    );
+}
+
+#[test]
+fn require_output_accepts_structured_pass_fail_completion() {
+    let passing_status = AgentStatus::Completed(Some(
+        "Summary\nPASS: `just test -p codex-core foo` passed".to_string(),
+    ));
+    assert_eq!(
+        verified_agent_status(passing_status.clone(), true),
+        passing_status
+    );
+
+    let failing_status = AgentStatus::Completed(Some(
+        "Could not finish\nFAIL: command failed with exit 1".to_string(),
+    ));
+    assert_eq!(
+        verified_agent_status(failing_status.clone(), true),
+        failing_status
+    );
+}
+
+#[test]
+fn require_output_leaves_unrequired_completion_unchanged() {
+    let status = AgentStatus::Completed(Some("Done".to_string()));
+    assert_eq!(verified_agent_status(status.clone(), false), status);
+}
+
 fn assistant_message(text: &str, phase: Option<MessagePhase>) -> ResponseItem {
     ResponseItem::Message {
         id: None,

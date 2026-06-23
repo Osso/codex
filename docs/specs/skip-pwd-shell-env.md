@@ -5,13 +5,13 @@ When exporting the shell environment to child processes, `PWD` is stripped from 
 ## What it must do
 
 ### Environment export filtering
-- [ ] `PWD` is excluded from the environment variable set exported to child shell processes.
-- [ ] Default excludes behaviour strips `PWD` even when the caller does not explicitly list it.
-- [ ] The exclusion applies regardless of case on case-insensitive platforms.
+- [x] `PWD` is excluded from the environment variable set exported to child shell processes (`test_excludes_pwd_state` in `codex-rs/core/src/exec_env_tests.rs`).
+- [x] Default excludes behaviour strips `PWD` even when the caller does not explicitly list it (`test_core_inherit_with_default_excludes_enabled` in `codex-rs/core/src/exec_env_tests.rs`).
+- [x] The exclusion applies regardless of case on case-insensitive platforms (`test_excludes_pwd_case_insensitively_on_windows` in `codex-rs/core/src/exec_env_tests.rs`).
 
 ### Correctness
-- [ ] Other path-related variables (`PATH`, `HOME`, etc.) are not inadvertently stripped by the same logic.
-- [ ] The child process inherits the correct working directory through the OS-level mechanism rather than through `PWD`.
+- [x] Other path-related variables covered by the regression tests (`PATH`, `HOME`) are not inadvertently stripped by the same logic (`test_excludes_pwd_state` and `test_core_inherit_with_default_excludes_enabled` in `codex-rs/core/src/exec_env_tests.rs`).
+- [x] A caller-supplied `PWD` override is dropped from the constructed child environment so process cwd remains authoritative (`test_pwd_set_override_is_dropped_so_os_cwd_is_authoritative` in `codex-rs/core/src/exec_env_tests.rs`).
 
 ## How it works
 
@@ -27,6 +27,12 @@ When exporting the shell environment to child processes, `PWD` is stripped from 
 
 - `codex-rs/core/src/exec_env_tests.rs` — `test_excludes_pwd_state` (direct regression for PWD exclusion).
 - `codex-rs/core/src/exec_env_tests.rs` — `test_core_inherit_with_default_excludes_enabled` (default-excludes path covers PWD).
+- `codex-rs/core/src/exec_env_tests.rs` — `test_pwd_set_override_is_dropped_so_os_cwd_is_authoritative` (prevents overrides from reintroducing stale PWD).
+- `codex-rs/core/src/exec_env_tests.rs` — `test_excludes_pwd_case_insensitively_on_windows` (Windows-only case-insensitive PWD exclusion).
+
+## Validated with
+
+- `just test -p codex-core test_excludes_pwd_state test_core_inherit_with_default_excludes_enabled test_pwd_set_override_is_dropped_so_os_cwd_is_authoritative test_excludes_pwd_case_insensitively_on_windows`
 
 ## Known gaps (current cycle)
 

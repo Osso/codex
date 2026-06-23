@@ -39,6 +39,7 @@ fn test_core_inherit_with_default_excludes_enabled() {
     let vars = make_vars(&[
         ("PATH", "/usr/bin"),
         ("HOME", "/home/user"),
+        ("PWD", "/stale/parent"),
         ("API_KEY", "secret"),
         ("SECRET_TOKEN", "t"),
     ]);
@@ -53,6 +54,45 @@ fn test_core_inherit_with_default_excludes_enabled() {
     let mut expected: HashMap<String, String> = hashmap! {
         "PATH".to_string() => "/usr/bin".to_string(),
         "HOME".to_string() => "/home/user".to_string(),
+    };
+    expected.insert(CODEX_THREAD_ID_ENV_VAR.to_string(), thread_id.to_string());
+
+    assert_eq!(result, expected);
+}
+
+#[test]
+fn test_excludes_pwd_state() {
+    let vars = make_vars(&[
+        ("PATH", "/usr/bin"),
+        ("HOME", "/home/user"),
+        ("PWD", "/stale/parent"),
+    ]);
+
+    let policy = ShellEnvironmentPolicy::default();
+    let thread_id = ThreadId::new();
+    let result = populate_env(vars, &policy, Some(thread_id));
+
+    let mut expected: HashMap<String, String> = hashmap! {
+        "PATH".to_string() => "/usr/bin".to_string(),
+        "HOME".to_string() => "/home/user".to_string(),
+    };
+    expected.insert(CODEX_THREAD_ID_ENV_VAR.to_string(), thread_id.to_string());
+
+    assert_eq!(result, expected);
+}
+
+#[test]
+fn test_pwd_set_override_is_dropped_so_os_cwd_is_authoritative() {
+    let vars = make_vars(&[("PATH", "/usr/bin")]);
+
+    let mut policy = ShellEnvironmentPolicy::default();
+    policy.r#set.insert("PWD".to_string(), "/wrong".to_string());
+
+    let thread_id = ThreadId::new();
+    let result = populate_env(vars, &policy, Some(thread_id));
+
+    let mut expected: HashMap<String, String> = hashmap! {
+        "PATH".to_string() => "/usr/bin".to_string(),
     };
     expected.insert(CODEX_THREAD_ID_ENV_VAR.to_string(), thread_id.to_string());
 
@@ -191,6 +231,24 @@ fn test_core_inherit_respects_case_insensitive_names_on_windows() {
         "TEMP".to_string() => "C:\\Temp".to_string(),
     };
     expected.insert(CODEX_THREAD_ID_ENV_VAR.to_string(), thread_id.to_string());
+
+    assert_eq!(result, expected);
+}
+
+#[test]
+#[cfg(target_os = "windows")]
+fn test_excludes_pwd_case_insensitively_on_windows() {
+    let vars = make_vars(&[
+        ("Path", "C:\\Windows\\System32"),
+        ("pwd", "C:\\stale\\parent"),
+    ]);
+
+    let policy = ShellEnvironmentPolicy::default();
+    let result = populate_env(vars, &policy, /*thread_id*/ None);
+
+    let expected: HashMap<String, String> = hashmap! {
+        "Path".to_string() => "C:\\Windows\\System32".to_string(),
+    };
 
     assert_eq!(result, expected);
 }

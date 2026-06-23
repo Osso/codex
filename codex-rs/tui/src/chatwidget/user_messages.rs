@@ -5,11 +5,11 @@
 //! merge/remap behavior, display projection, and the small compare key used to
 //! suppress duplicate rows for pending steers.
 
-use std::path::Path;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::ops::Deref;
+use std::path::Path;
 use std::path::PathBuf;
 
 use crate::bottom_pane::LocalImageAttachment;

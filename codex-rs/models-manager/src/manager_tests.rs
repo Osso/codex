@@ -979,4 +979,32 @@ fn bundled_gpt54_keeps_relaxed_apply_patch_instruction() {
     assert!(!model.base_instructions.contains(
         "Use the `apply_patch` tool to edit files (NEVER try `applypatch` or `apply-patch`)"
     ));
+
+    for overconstraining_phrase in [
+        "ONLY use apply_patch",
+        "MUST use apply_patch",
+        "always use apply_patch",
+        "Never edit files without apply_patch",
+        "Use apply_patch for every file edit",
+    ] {
+        assert!(
+            !model.base_instructions.contains(overconstraining_phrase),
+            "GPT-5.4 apply_patch instructions should stay relaxed, but found {overconstraining_phrase:?}"
+        );
+    }
+}
+
+#[test]
+fn repo_gitignore_excludes_pending_insta_snapshots() {
+    let gitignore_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(".gitignore");
+    let gitignore =
+        std::fs::read_to_string(&gitignore_path).expect("repo .gitignore should be readable");
+
+    assert!(
+        gitignore.lines().any(|line| line.trim() == "*.snap.new"),
+        "{} should ignore pending insta snapshot files",
+        gitignore_path.display()
+    );
 }

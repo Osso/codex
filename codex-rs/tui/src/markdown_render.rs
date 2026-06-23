@@ -52,6 +52,7 @@ use crate::terminal_hyperlinks::web_destination;
 use crate::wrapping::RtOptions;
 use crate::wrapping::adaptive_wrap_line;
 use crate::wrapping::word_wrap_line;
+use codex_config::parse_tui_hex_color;
 use codex_utils_string::normalize_markdown_hash_location_suffix;
 use dirs::home_dir;
 use pulldown_cmark::Alignment;
@@ -63,6 +64,7 @@ use pulldown_cmark::Options;
 use pulldown_cmark::Parser;
 use pulldown_cmark::Tag;
 use pulldown_cmark::TagEnd;
+use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -78,28 +80,21 @@ use unicode_width::UnicodeWidthChar;
 use unicode_width::UnicodeWidthStr;
 use url::Url;
 
-static STRONG_COLOR: OnceLock<Option<ratatui::style::Color>> = OnceLock::new();
-static CODE_COLOR: OnceLock<Option<ratatui::style::Color>> = OnceLock::new();
+static STRONG_COLOR: OnceLock<Option<Color>> = OnceLock::new();
+static CODE_COLOR: OnceLock<Option<Color>> = OnceLock::new();
 
-fn parse_hex_color(s: &str) -> Option<ratatui::style::Color> {
-    let s = s.strip_prefix('#').unwrap_or(s);
-    if s.len() != 6 {
-        return None;
-    }
-    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
-    Some(ratatui::style::Color::Rgb(r, g, b))
+fn parse_tui_color(hex: &str) -> Option<Color> {
+    parse_tui_hex_color(hex).map(|color| Color::Rgb(color.r, color.g, color.b))
 }
 
 /// Set the foreground color for bold/strong markdown text.
 pub fn set_strong_color(hex: Option<&str>) {
-    let _ = STRONG_COLOR.set(hex.and_then(parse_hex_color));
+    let _ = STRONG_COLOR.set(hex.and_then(parse_tui_color));
 }
 
 /// Set the foreground color for inline code in markdown text.
 pub fn set_code_color(hex: Option<&str>) {
-    let _ = CODE_COLOR.set(hex.and_then(parse_hex_color));
+    let _ = CODE_COLOR.set(hex.and_then(parse_tui_color));
 }
 
 mod table_key_value;
@@ -128,28 +123,38 @@ struct MarkdownStyles {
 
 impl Default for MarkdownStyles {
     fn default() -> Self {
-        Self {
-            h1: Style::new().bold().underlined(),
-            h2: Style::new().bold(),
-            h3: Style::new().bold().italic(),
-            h4: Style::new().italic(),
-            h5: Style::new().italic(),
-            h6: Style::new().italic(),
-            code: match CODE_COLOR.get().and_then(|c| *c) {
-                Some(color) => Style::new().fg(color),
-                None => Style::new().cyan(),
-            },
-            emphasis: Style::new().italic(),
-            strong: match STRONG_COLOR.get().and_then(|c| *c) {
-                Some(color) => Style::new().bold().fg(color),
-                None => Style::new().bold(),
-            },
-            strikethrough: Style::new().crossed_out(),
-            ordered_list_marker: Style::new().light_blue(),
-            unordered_list_marker: Style::new(),
-            link: Style::new().cyan().underlined(),
-            blockquote: Style::new().green(),
-        }
+        markdown_styles_with_colors(
+            STRONG_COLOR.get().and_then(|color| *color),
+            CODE_COLOR.get().and_then(|color| *color),
+        )
+    }
+}
+
+fn markdown_styles_with_colors(
+    strong_color: Option<Color>,
+    code_color: Option<Color>,
+) -> MarkdownStyles {
+    MarkdownStyles {
+        h1: Style::new().bold().underlined(),
+        h2: Style::new().bold(),
+        h3: Style::new().bold().italic(),
+        h4: Style::new().italic(),
+        h5: Style::new().italic(),
+        h6: Style::new().italic(),
+        code: match code_color {
+            Some(color) => Style::new().fg(color),
+            None => Style::new().cyan(),
+        },
+        emphasis: Style::new().italic(),
+        strong: match strong_color {
+            Some(color) => Style::new().bold().fg(color),
+            None => Style::new().bold(),
+        },
+        strikethrough: Style::new().crossed_out(),
+        ordered_list_marker: Style::new().light_blue(),
+        unordered_list_marker: Style::new(),
+        link: Style::new().cyan().underlined(),
+        blockquote: Style::new().green(),
     }
 }
 
@@ -2248,6 +2253,7 @@ mod markdown_render_tests {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+    use ratatui::style::Modifier;
     use ratatui::text::Text;
 
     fn lines_to_strings(text: &Text<'_>) -> Vec<String> {
@@ -2260,6 +2266,23 @@ mod tests {
                     .collect::<String>()
             })
             .collect()
+    }
+
+    #[test]
+    fn markdown_styles_apply_configured_strong_and_code_colors() {
+        let styles = markdown_styles_with_colors(
+            Some(Color::Rgb(0xe6, 0xb4, 0x50)),
+            Some(Color::Rgb(0xd1, 0x9a, 0x66)),
+        );
+
+        assert_eq!(
+            (styles.strong.fg, styles.code.fg),
+            (
+                Some(Color::Rgb(0xe6, 0xb4, 0x50)),
+                Some(Color::Rgb(0xd1, 0x9a, 0x66))
+            )
+        );
+        assert!(styles.strong.add_modifier.contains(Modifier::BOLD));
     }
 
     #[test]

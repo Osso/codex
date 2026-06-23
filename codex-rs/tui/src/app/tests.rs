@@ -5,8 +5,8 @@ mod session_summary;
 mod startup;
 
 use super::*;
+use crate::app_backtrack::BacktrackEscAction;
 use crate::app_backtrack::BacktrackSelection;
-use crate::app_backtrack::BacktrackState;
 use crate::app_backtrack::user_count;
 
 use crate::chatwidget::ChatWidgetInit;
@@ -337,7 +337,6 @@ async fn enqueue_primary_thread_session_replays_turns_before_initial_prompt_subm
         status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
         terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
         session_telemetry: app.session_telemetry.clone(),
-        
     });
 
     app.enqueue_primary_thread_session(
@@ -1336,7 +1335,7 @@ async fn inactive_thread_closed_notification_removes_thread_from_agent_navigatio
 }
 
 #[tokio::test]
-async fn open_agent_picker_keeps_missing_threads_for_replay() -> Result<()> {
+async fn open_agent_picker_prunes_missing_threads_for_replay() -> Result<()> {
     let mut app = Box::pin(make_test_app()).await;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
         app.chat_widget.config_ref(),
@@ -1350,22 +1349,13 @@ async fn open_agent_picker_keeps_missing_threads_for_replay() -> Result<()> {
     Box::pin(app.open_agent_picker(&mut app_server)).await;
 
     assert_eq!(app.thread_event_channels.contains_key(&thread_id), true);
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: None,
-            agent_role: None,
-            agent_path: None,
-            is_running: false,
-            is_closed: true,
-        })
-    );
-    assert_eq!(app.agent_navigation.ordered_thread_ids(), vec![thread_id]);
+    assert_eq!(app.agent_navigation.get(&thread_id), None);
+    assert!(app.agent_navigation.is_empty());
     Ok(())
 }
 
 #[tokio::test]
-async fn open_agent_picker_preserves_cached_metadata_for_replay_threads() -> Result<()> {
+async fn open_agent_picker_prunes_terminal_replay_threads_with_cached_metadata() -> Result<()> {
     let mut app = Box::pin(make_test_app()).await;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
         app.chat_widget.config_ref(),
@@ -1385,16 +1375,7 @@ async fn open_agent_picker_preserves_cached_metadata_for_replay_threads() -> Res
     Box::pin(app.open_agent_picker(&mut app_server)).await;
 
     assert_eq!(app.thread_event_channels.contains_key(&thread_id), true);
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: Some("Robie".to_string()),
-            agent_role: Some("explorer".to_string()),
-            agent_path: None,
-            is_running: false,
-            is_closed: true,
-        })
-    );
+    assert_eq!(app.agent_navigation.get(&thread_id), None);
     Ok(())
 }
 
@@ -1441,7 +1422,7 @@ async fn open_agent_picker_clears_completed_path_backed_agent_running_state() ->
 }
 
 #[tokio::test]
-async fn open_agent_picker_refreshes_replay_only_path_backed_liveness() -> Result<()> {
+async fn open_agent_picker_prunes_terminal_replay_only_path_backed_threads() -> Result<()> {
     let mut app = Box::pin(make_test_app()).await;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
         app.chat_widget.config_ref(),
@@ -1465,16 +1446,7 @@ async fn open_agent_picker_refreshes_replay_only_path_backed_liveness() -> Resul
 
     Box::pin(app.open_agent_picker(&mut app_server)).await;
 
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: None,
-            agent_role: None,
-            agent_path: Some("/root/child".to_string()),
-            is_running: false,
-            is_closed: true,
-        })
-    );
+    assert_eq!(app.agent_navigation.get(&thread_id), None);
     Ok(())
 }
 
@@ -1502,7 +1474,7 @@ async fn open_agent_picker_prunes_terminal_metadata_only_threads() -> Result<()>
 }
 
 #[tokio::test]
-async fn open_agent_picker_marks_terminal_read_errors_closed() -> Result<()> {
+async fn open_agent_picker_prunes_terminal_read_errors() -> Result<()> {
     let mut app = Box::pin(make_test_app()).await;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
         app.chat_widget.config_ref(),
@@ -1521,16 +1493,7 @@ async fn open_agent_picker_marks_terminal_read_errors_closed() -> Result<()> {
 
     Box::pin(app.open_agent_picker(&mut app_server)).await;
 
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: Some("Robie".to_string()),
-            agent_role: Some("explorer".to_string()),
-            agent_path: None,
-            is_running: false,
-            is_closed: true,
-        })
-    );
+    assert_eq!(app.agent_navigation.get(&thread_id), None);
     Ok(())
 }
 
@@ -1739,6 +1702,52 @@ async fn open_agent_picker_prompts_to_enable_multi_agent_when_disabled() -> Resu
         .join("\n");
     assert!(rendered.contains("Subagents will be enabled in the next session."));
     Ok(())
+}
+
+#[tokio::test]
+async fn show_agents_list_renders_picker_cache_and_non_final_filter() {
+    let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
+    let running_thread_id = ThreadId::new();
+    let closed_thread_id = ThreadId::new();
+    app.agent_navigation
+        .record_sub_agent_activity(SubAgentActivityDisplay {
+            thread_id: running_thread_id,
+            agent_path: "/root/worker".to_string(),
+            is_running_hint: true,
+        });
+    app.agent_navigation.upsert(
+        running_thread_id,
+        Some("Robie".to_string()),
+        Some("worker".to_string()),
+        /*is_closed*/ false,
+    );
+    app.agent_navigation
+        .record_sub_agent_activity(SubAgentActivityDisplay {
+            thread_id: closed_thread_id,
+            agent_path: "/root/reviewer".to_string(),
+            is_running_hint: false,
+        });
+    app.agent_navigation.upsert(
+        closed_thread_id,
+        Some("Vera".to_string()),
+        Some("explorer".to_string()),
+        /*is_closed*/ true,
+    );
+
+    app.show_agents_list(/*non_final_only*/ false);
+    let all_agents = next_inserted_history_cell_text(&mut app_event_rx);
+    assert!(all_agents.contains("Known agents"));
+    assert!(all_agents.contains("/root/worker"));
+    assert!(all_agents.contains("Robie [worker]"));
+    assert!(all_agents.contains("running"));
+    assert!(all_agents.contains("last task: unavailable"));
+    assert!(all_agents.contains("/root/reviewer"));
+    assert!(all_agents.contains("closed"));
+
+    app.show_agents_list(/*non_final_only*/ true);
+    let non_final_agents = next_inserted_history_cell_text(&mut app_event_rx);
+    assert!(non_final_agents.contains("/root/worker"));
+    assert!(!non_final_agents.contains("/root/reviewer"));
 }
 
 #[tokio::test]
@@ -2040,7 +2049,10 @@ async fn update_feature_flags_enabling_guardian_selects_auto_review() -> Result<
         .map(|line| line.to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rendered.contains("Permissions updated to Approve for me"));
+    assert!(
+        rendered.contains("Approvals updated to LLM Approved"),
+        "expected LLM Approved history cell, got: {rendered}"
+    );
 
     let config = std::fs::read_to_string(codex_home.path().join("config.toml"))?;
     assert!(config.contains("guardian_approval = true"));
@@ -2135,7 +2147,10 @@ async fn update_feature_flags_disabling_guardian_clears_review_policy_and_restor
         .map(|line| line.to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rendered.contains("Permissions updated to Ask for approval"));
+    assert!(
+        rendered.contains("Approvals updated to Ask Me"),
+        "expected Ask Me history cell, got: {rendered}"
+    );
 
     let config = std::fs::read_to_string(codex_home.path().join("config.toml"))?;
     assert!(!config.contains("guardian_approval = true"));
@@ -2289,6 +2304,14 @@ async fn open_agent_picker_allows_existing_agent_threads_when_feature_is_disable
     let thread_id = ThreadId::new();
     app.thread_event_channels
         .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 1));
+    app.agent_navigation.upsert(
+        thread_id,
+        Some("Test agent".to_string()),
+        Some("explorer".to_string()),
+        /*is_closed*/ false,
+    );
+    app.side_threads
+        .insert(thread_id, SideThreadState::new(ThreadId::new()));
 
     Box::pin(app.open_agent_picker(&mut app_server)).await;
     app.chat_widget
@@ -4213,7 +4236,6 @@ async fn make_test_app() -> App {
         pending_startup_thread_start: false,
         pending_plugin_enabled_writes: HashMap::new(),
         pending_hook_enabled_writes: HashMap::new(),
-        
     }
 }
 
@@ -4277,7 +4299,6 @@ async fn make_test_app_with_channels() -> (
             pending_startup_thread_start: false,
             pending_plugin_enabled_writes: HashMap::new(),
             pending_hook_enabled_writes: HashMap::new(),
-            
         },
         rx,
         op_rx,
@@ -4849,6 +4870,17 @@ fn next_user_turn_op(op_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Op>) -> Op
         seen.push(format!("{op:?}"));
     }
     panic!("expected UserTurn op, saw: {seen:?}");
+}
+
+fn next_inserted_history_cell_text(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+) -> String {
+    match rx.try_recv() {
+        Ok(AppEvent::InsertHistoryCell(cell)) => {
+            lines_to_single_string(&cell.display_lines(/*width*/ 120))
+        }
+        other => panic!("expected InsertHistoryCell event, got {other:?}"),
+    }
 }
 
 fn lines_to_single_string(lines: &[Line<'_>]) -> String {
@@ -5424,7 +5456,6 @@ async fn replace_chat_widget_reseeds_collab_agent_metadata_for_replay() {
         status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
         terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
         session_telemetry: app.session_telemetry.clone(),
-        
     });
     app.replace_chat_widget(replacement);
 
@@ -6202,6 +6233,38 @@ async fn clear_only_ui_reset_allows_active_skill_warning_to_render_again() {
             .newly_active_errors(std::slice::from_ref(&error)),
         vec![error]
     );
+}
+
+#[tokio::test]
+async fn backtrack_esc_action_opens_picker_on_second_empty_composer_escape() {
+    let mut app = make_test_app().await;
+    app.transcript_cells = vec![Arc::new(UserHistoryCell {
+        message: "old message".to_string(),
+        text_elements: Vec::new(),
+        local_image_paths: Vec::new(),
+        remote_image_urls: Vec::new(),
+    }) as Arc<dyn HistoryCell>];
+
+    assert_eq!(app.backtrack_esc_action(), BacktrackEscAction::Prime);
+
+    app.backtrack.primed = true;
+
+    assert_eq!(app.backtrack_esc_action(), BacktrackEscAction::OpenPicker);
+    assert!(app.overlay.is_none());
+}
+
+#[tokio::test]
+async fn cancel_backtrack_selection_clears_backtrack_state() {
+    let mut app = make_test_app().await;
+    app.backtrack.primed = true;
+    app.backtrack.base_id = Some(ThreadId::new());
+    app.backtrack.nth_user_message = 2;
+
+    app.cancel_backtrack_selection();
+
+    assert!(!app.backtrack.primed);
+    assert_eq!(app.backtrack.base_id, None);
+    assert_eq!(app.backtrack.nth_user_message, usize::MAX);
 }
 
 #[tokio::test]

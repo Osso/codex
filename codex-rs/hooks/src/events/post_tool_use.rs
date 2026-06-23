@@ -315,6 +315,8 @@ fn serialization_failure_outcome(hook_events: Vec<HookCompletedEvent>) -> PostTo
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use codex_protocol::ThreadId;
     use codex_protocol::protocol::HookEventName;
     use codex_protocol::protocol::HookOutputEntry;
@@ -345,6 +347,38 @@ mod tests {
             serde_json::from_str(&input_json).expect("parse command input");
 
         assert_eq!(input["tool_name"], "apply_patch");
+    }
+
+    #[tokio::test]
+    async fn command_input_translates_single_file_apply_patch_for_claude_write_hooks() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let file_path = dir.path().join("main.rs");
+        fs::write(&file_path, "fn keep() {\n    println!(\"before\");\n}\n")
+            .expect("write original file");
+
+        let mut request = request_for_tool_use("call-apply-patch");
+        request.cwd = dir.path().to_path_buf().abs();
+        request.tool_name = "apply_patch".to_string();
+        request.tool_input = serde_json::json!({
+            "command": "*** Begin Patch\n*** Update File: main.rs\n@@\n-fn keep() {\n-    println!(\"before\");\n-}\n+fn keep() {\n+    println!(\"after\");\n+}\n*** End Patch\n",
+        });
+
+        let input_json = command_input_json(&request)
+            .await
+            .expect("serialize command input");
+        let input: serde_json::Value =
+            serde_json::from_str(&input_json).expect("parse command input");
+
+        assert_eq!(input["tool_name"], "Write");
+        assert_eq!(
+            input["tool_input"]["file_path"],
+            file_path.display().to_string()
+        );
+        assert_eq!(
+            input["tool_input"]["content"],
+            "fn keep() {\n    println!(\"after\");\n}\n"
+        );
+        assert_eq!(input["tool_response"], json!({"ok": true}));
     }
 
     #[test]

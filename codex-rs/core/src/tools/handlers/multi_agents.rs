@@ -94,3 +94,7 @@ pub(crate) mod wait;
 #[cfg(test)]
 #[path = "multi_agents_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "subagent_communication_tests.rs"]
+mod subagent_communication_tests;

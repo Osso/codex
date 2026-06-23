@@ -576,7 +576,7 @@ async fn item_completed_only_pops_front_pending_steer() {
 }
 
 #[tokio::test]
-async fn plain_up_pops_latest_pending_steer_into_composer() {
+async fn plain_up_leaves_pending_steers_queued() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.input_queue
         .pending_steers
@@ -588,16 +588,16 @@ async fn plain_up_pops_latest_pending_steer_into_composer() {
 
     chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
 
-    assert_eq!(chat.bottom_pane.composer_text(), "second pending steer");
-    assert_eq!(chat.input_queue.pending_steers.len(), 1);
+    assert_eq!(chat.bottom_pane.composer_text(), "");
+    assert_eq!(chat.input_queue.pending_steers.len(), 2);
     assert_eq!(
         chat.input_queue
             .pending_steers
-            .front()
+            .back()
             .unwrap()
             .user_message
             .text,
-        "first pending steer"
+        "second pending steer"
     );
 }
 

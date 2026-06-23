@@ -38,6 +38,31 @@ fn fast_tier_command() -> ServiceTierCommand {
     }
 }
 
+struct EnvVarGuard {
+    name: &'static str,
+    previous: Option<String>,
+}
+
+impl EnvVarGuard {
+    fn capture(name: &'static str) -> Self {
+        Self {
+            name,
+            previous: std::env::var(name).ok(),
+        }
+    }
+}
+
+impl Drop for EnvVarGuard {
+    fn drop(&mut self) {
+        unsafe {
+            match &self.previous {
+                Some(value) => std::env::set_var(self.name, value),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
+}
+
 fn complete_turn_with_message(chat: &mut ChatWidget, turn_id: &str, message: Option<&str>) {
     if let Some(message) = message {
         complete_assistant_message(
@@ -121,6 +146,27 @@ fn expect_token_activity_refresh(rx: &mut tokio::sync::mpsc::UnboundedReceiver<A
         Ok(AppEvent::RefreshTokenActivity { request_id }) => request_id,
         other => panic!("expected token activity refresh request, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn agents_slash_command_requests_agent_list_output() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+
+    chat.dispatch_command(SlashCommand::Agents);
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::ShowAgentsList {
+            non_final_only: false
+        })
+    );
+
+    chat.dispatch_command_with_args(SlashCommand::Agents, "non-final".to_string(), Vec::new());
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::ShowAgentsList {
+            non_final_only: true
+        })
+    );
 }
 
 fn next_add_to_history_event(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> String {
@@ -380,6 +426,84 @@ async fn spec_validation_text_slash_command_submits_validation_prompt() {
     submit_composer_text(&mut chat, "/spec-validation");
 
     assert_next_spec_validation_prompt(&mut op_rx);
+}
+
+#[tokio::test]
+#[serial]
+async fn run_plan_slash_command_submits_default_plan_item_and_exports_env() {
+    let _env_guard = EnvVarGuard::capture("PLAN_FILE");
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("PLAN.md"), "- [x] done\n- [ ] next task\n")
+        .expect("write plan");
+    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.current_cwd = Some(temp.path().to_path_buf());
+    chat.thread_id = Some(ThreadId::new());
+    chat.bottom_pane.set_task_running(/*running*/ false);
+
+    chat.dispatch_command(SlashCommand::RunPlan);
+
+    assert_eq!(std::env::var("PLAN_FILE").as_deref(), Ok("1"));
+    match next_submit_op(&mut op_rx) {
+        Op::UserTurn { items, .. } => assert_eq!(
+            items,
+            vec![UserInput::Text {
+                text: "Work on the next task from PLAN.md:\n- [ ] next task\n\nCommit after completing this item. Check it off (change `- [ ]` to `- [x]`). Do not delete existing items from PLAN.md.".to_string(),
+                text_elements: Vec::new(),
+            }]
+        ),
+        other => panic!("expected run-plan prompt, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn run_plan_inline_filename_submits_item_exports_env_and_clears_composer() {
+    let _env_guard = EnvVarGuard::capture("PLAN_FILE");
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("NEXT.md"), "* [ ] custom task\n").expect("write plan");
+    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.current_cwd = Some(temp.path().to_path_buf());
+    chat.thread_id = Some(ThreadId::new());
+    chat.bottom_pane.set_task_running(/*running*/ false);
+
+    submit_composer_text(&mut chat, "/run-plan NEXT.md");
+
+    assert_eq!(std::env::var("PLAN_FILE").as_deref(), Ok("NEXT.md"));
+    assert_eq!(chat.bottom_pane.composer_text(), "");
+    match next_submit_op(&mut op_rx) {
+        Op::UserTurn { items, .. } => assert_eq!(
+            items,
+            vec![UserInput::Text {
+                text: "Work on the next task from NEXT.md:\n* [ ] custom task\n\nCommit after completing this item. Check it off (change `- [ ]` to `- [x]`). Do not delete existing items from NEXT.md.".to_string(),
+                text_elements: Vec::new(),
+            }]
+        ),
+        other => panic!("expected run-plan prompt, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn run_plan_missing_file_reports_visible_error_without_submit() {
+    let _env_guard = EnvVarGuard::capture("PLAN_FILE");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.current_cwd = Some(temp.path().to_path_buf());
+    chat.thread_id = Some(ThreadId::new());
+    chat.bottom_pane.set_task_running(/*running*/ false);
+
+    submit_composer_text(&mut chat, "/run-plan MISSING.md");
+
+    let rendered = drain_insert_history(&mut rx)
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Could not read MISSING.md"),
+        "expected run-plan read error, got {rendered:?}"
+    );
+    assert_no_submit_op(&mut op_rx);
 }
 
 #[tokio::test]
@@ -715,7 +839,9 @@ async fn slash_init_does_not_depend_on_loaded_instruction_sources() {
 
     assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
     assert!(drain_insert_history(&mut rx).is_empty());
-    assert_eq!(recall_latest_after_clearing(&mut chat), "/init");
+    let recalled = recall_latest_after_clearing(&mut chat);
+    assert!(recalled.contains("Generate a file named AGENTS.md"));
+    assert!(!recalled.contains("project-instructions.md"));
 }
 
 #[tokio::test]
@@ -972,7 +1098,7 @@ async fn queued_goal_slash_command_preserves_large_paste() {
 }
 
 #[tokio::test]
-async fn queued_goal_slash_command_restores_large_paste_for_edit() {
+async fn queued_goal_slash_command_keeps_large_paste_queued_on_alt_up() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_feature_enabled(Feature::Goals, /*enabled*/ true);
     let thread_id = ThreadId::new();
@@ -983,9 +1109,8 @@ async fn queued_goal_slash_command_restores_large_paste_for_edit() {
     queue_goal_with_large_paste(&mut chat, paste.clone());
     chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
 
-    assert_eq!(chat.bottom_pane.composer_pending_pastes()[0].1, paste);
+    assert!(chat.bottom_pane.composer_pending_pastes().is_empty());
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
-    submit_current_composer(&mut chat);
 
     let draft = next_goal_draft(&mut rx, thread_id);
     assert_eq!(draft.pending_pastes.len(), 1);
@@ -1740,7 +1865,10 @@ async fn approval_and_sandbox_commands_open_while_task_running() {
 
     let approvals_popup = render_bottom_popup(&approvals_chat, /*width*/ 80);
     assert!(
-        approvals_popup.contains("Update Approvals"),
+        approvals_popup.contains("Ask Me")
+            && approvals_popup.contains("LLM Approved")
+            && approvals_popup.contains("Never Ask/Deny")
+            && approvals_popup.contains("Auto Approve"),
         "expected approvals popup to open, got: {approvals_popup:?}"
     );
 
@@ -1753,6 +1881,12 @@ async fn approval_and_sandbox_commands_open_while_task_running() {
     assert!(
         sandbox_popup.contains("Update Sandbox"),
         "expected sandbox popup to open, got: {sandbox_popup:?}"
+    );
+    assert!(
+        sandbox_popup.contains("Default")
+            && sandbox_popup.contains("Full Access")
+            && (cfg!(not(target_os = "windows")) || sandbox_popup.contains("Read Only")),
+        "expected sandbox popup choices, got: {sandbox_popup:?}"
     );
 }
 
@@ -2146,6 +2280,22 @@ async fn queued_follow_up_suppresses_agent_turn_complete_notification() {
     assert_matches!(chat.pending_notification, None);
     assert!(chat.input_queue.queued_user_messages.is_empty());
     assert_matches!(next_submit_op(&mut op_rx), Op::UserTurn { .. });
+}
+
+#[tokio::test]
+async fn pending_steer_suppresses_agent_turn_complete_notification() {
+    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "turn-1");
+    chat.input_queue
+        .pending_steers
+        .push_back(pending_steer("pending steer"));
+
+    complete_turn_with_message(&mut chat, "turn-1", Some("Still working"));
+
+    assert_matches!(chat.pending_notification, None);
+    assert_eq!(chat.input_queue.pending_steers.len(), 1);
+    assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
 }
 
 #[tokio::test]
@@ -2663,19 +2813,16 @@ async fn slash_fork_requests_current_fork() {
 }
 
 #[tokio::test]
-async fn slash_app_requests_desktop_handoff() {
+async fn slash_app_without_registered_handler_shows_error() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
 
     chat.dispatch_command(SlashCommand::App);
 
-    assert_matches!(
-        rx.try_recv(),
-        Ok(AppEvent::OpenDesktopThread {
-            thread_id: actual_thread_id,
-        }) if actual_thread_id == thread_id
-    );
+    let cells = drain_insert_history(&mut rx);
+    assert_eq!(cells.len(), 1, "expected missing handler error");
+    assert!(lines_to_single_string(&cells[0]).contains("missing /app command handler"));
 }
 
 #[tokio::test]

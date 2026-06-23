@@ -1111,6 +1111,40 @@ async fn instruction_sources_include_global_before_agents_md_docs() {
     );
 }
 
+#[tokio::test]
+async fn user_rules_append_to_user_instructions() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    fs::write(tmp.path().join("AGENTS.md"), "project doc").unwrap();
+
+    let cfg = make_config(&tmp, /*limit*/ 4096, Some("global doc")).await;
+    let rules_dir = cfg.codex_home.join("rules");
+    fs::create_dir_all(&rules_dir).unwrap();
+    fs::write(rules_dir.join("01-rule.md"), " first rule \n").unwrap();
+    fs::write(rules_dir.join("02-rule.md"), "second rule").unwrap();
+
+    let loaded = load_agents_md(&cfg).await.expect("instructions expected");
+
+    assert_eq!(
+        loaded.user_instructions(),
+        Some(&UserInstructions {
+            text: "global doc\n\nfirst rule\n\nsecond rule".to_string(),
+            source: cfg.codex_home.join(DEFAULT_AGENTS_MD_FILENAME),
+        })
+    );
+}
+
+#[tokio::test]
+async fn missing_user_rules_leave_user_instructions_unmodified() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    fs::write(tmp.path().join("AGENTS.md"), "project doc").unwrap();
+
+    let cfg = make_config(&tmp, /*limit*/ 4096, Some("global doc")).await;
+
+    let loaded = load_agents_md(&cfg).await.expect("instructions expected");
+
+    assert_eq!(loaded.user_instructions(), cfg.user_instructions.as_ref());
+}
+
 /// AGENTS.override.md is preferred over AGENTS.md when both are present.
 #[tokio::test]
 async fn agents_local_md_preferred() {

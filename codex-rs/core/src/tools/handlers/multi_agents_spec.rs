@@ -265,14 +265,6 @@ pub fn create_wait_agent_tool_v2(options: WaitAgentTimeoutOptions) -> ToolSpec {
 }
 
 pub fn create_list_agents_tool() -> ToolSpec {
-    let properties = BTreeMap::from([(
-        "path_prefix".to_string(),
-        JsonSchema::string(Some(
-            "Task-path prefix filter without a trailing slash. Omit to list all live agents."
-                .to_string(),
-        )),
-    )]);
-
     ToolSpec::Function(ResponsesApiTool {
         name: "list_agents".to_string(),
         description:
@@ -280,9 +272,38 @@ pub fn create_list_agents_tool() -> ToolSpec {
                 .to_string(),
         strict: false,
         defer_loading: None,
-        parameters: JsonSchema::object(properties, /*required*/ None, Some(false.into())),
+        parameters: JsonSchema::object(
+            list_agents_tool_properties(),
+            /*required*/ None,
+            Some(false.into()),
+        ),
         output_schema: Some(list_agents_output_schema()),
     })
+}
+
+fn list_agents_tool_properties() -> BTreeMap<String, JsonSchema> {
+    BTreeMap::from([
+        (
+            "path_prefix".to_string(),
+            JsonSchema::string(Some(
+                "Task-path prefix filter without a trailing slash. Omit to list all live agents."
+                    .to_string(),
+            )),
+        ),
+        (
+            "status_filter".to_string(),
+            JsonSchema::string_enum(
+                vec![
+                    json!("running"),
+                    json!("completed"),
+                    json!("failed"),
+                    json!("non_final"),
+                    json!("all"),
+                ],
+                Some("Optional status filter.".to_string()),
+            ),
+        ),
+    ])
 }
 
 pub fn create_close_agent_tool_v1() -> ToolSpec {
@@ -596,7 +617,7 @@ fn spawn_agent_common_properties_v1(agent_type_description: &str) -> BTreeMap<St
 }
 
 fn spawn_agent_common_properties_v2(agent_type_description: &str) -> BTreeMap<String, JsonSchema> {
-    BTreeMap::from([
+    let mut properties = BTreeMap::from([
         (
             "message".to_string(),
             JsonSchema::string(Some(
@@ -609,17 +630,8 @@ fn spawn_agent_common_properties_v2(agent_type_description: &str) -> BTreeMap<St
             JsonSchema::string(Some(agent_type_description.to_string())),
         ),
         (
-            "fork_turns".to_string(),
-            JsonSchema::string(Some(
-                "Optional number of turns to fork. Defaults to `all`. Use `none`, `all`, or a positive integer string such as `3` to fork only the most recent turns."
-                    .to_string(),
-            )),
-        ),
-        (
             "model".to_string(),
-            JsonSchema::string(Some(
-                SPAWN_AGENT_MODEL_OVERRIDE_DESCRIPTION.to_string(),
-            )),
+            JsonSchema::string(Some(SPAWN_AGENT_MODEL_OVERRIDE_DESCRIPTION.to_string())),
         ),
         (
             "reasoning_effort".to_string(),
@@ -632,6 +644,33 @@ fn spawn_agent_common_properties_v2(agent_type_description: &str) -> BTreeMap<St
             "service_tier".to_string(),
             JsonSchema::string(Some(
                 SPAWN_AGENT_SERVICE_TIER_OVERRIDE_DESCRIPTION.to_string(),
+            )),
+        ),
+        (
+            "require_output".to_string(),
+            JsonSchema::boolean(Some(
+                "Require the agent's final answer to include structured PASS: or FAIL: evidence; otherwise list/wait reports it as failed."
+                    .to_string(),
+            )),
+        ),
+    ]);
+    properties.extend(spawn_agent_history_properties_v2());
+    properties
+}
+
+fn spawn_agent_history_properties_v2() -> BTreeMap<String, JsonSchema> {
+    BTreeMap::from([
+        (
+            "history_scope".to_string(),
+            JsonSchema::string(Some(
+                "Optional parent-history scope to copy into the child. Defaults to `all`. Use `none`, `all`, or a positive integer string such as `3` for only the most recent turns."
+                    .to_string(),
+            )),
+        ),
+        (
+            "fork_turns".to_string(),
+            JsonSchema::string(Some(
+                "Deprecated alias for history_scope. Accepted for back-compat.".to_string(),
             )),
         ),
     ])
@@ -728,7 +767,7 @@ Only call this tool for a concrete, bounded subtask that can run independently a
 It will be able to send you and other running agents messages, and its final answer will be provided to you when it finishes.
 The new agent's canonical task name will be provided to it along with the message.
 
-Note that passing `fork_turns="none"` will not pass any surrounding context to the spawned subagent, which may cause the agent to lack the context it needs to complete its task, whereas `fork_turns="all"` will provide the subagent with all surrounding context."#
+Note that passing `history_scope="none"` will not pass any surrounding context to the spawned subagent, which may cause the agent to lack the context it needs to complete its task, whereas `history_scope="all"` will provide the subagent with all surrounding context. The older `fork_turns` input remains accepted as a deprecated alias."#
     );
 
     if !include_usage_hint {

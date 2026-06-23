@@ -219,6 +219,47 @@ async fn shell_command_pre_tool_use_payload_uses_raw_command() {
 }
 
 #[tokio::test]
+async fn shell_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields()
+-> anyhow::Result<()> {
+    let payload = ToolPayload::Function {
+        arguments: json!({
+            "command": "printf original",
+            "unknown": { "preserve": true },
+        })
+        .to_string(),
+    };
+    let (session, turn) = make_session_and_context().await;
+    let handler = ShellCommandHandler::from(codex_tools::ShellCommandBackendConfig::Classic);
+    let invocation = ToolInvocation {
+        pre_tool_use_approved: false,
+        pre_tool_use_approval_required: false,
+        session: session.into(),
+        turn: turn.into(),
+        cancellation_token: tokio_util::sync::CancellationToken::new(),
+        tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
+        call_id: "call-42".to_string(),
+        tool_name: codex_tools::ToolName::plain("shell_command"),
+        source: ToolCallSource::Direct,
+        payload,
+    };
+
+    let invocation =
+        handler.with_updated_hook_input(invocation, json!({ "command": "printf rewritten" }))?;
+    let ToolPayload::Function { arguments } = invocation.payload else {
+        panic!("rewritten shell_command payload should remain function-shaped");
+    };
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&arguments)?,
+        json!({
+            "command": "printf rewritten",
+            "unknown": { "preserve": true },
+        })
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn build_post_tool_use_payload_uses_tool_output_wire_value() {
     let payload = ToolPayload::Function {
         arguments: json!({ "command": "printf shell command" }).to_string(),

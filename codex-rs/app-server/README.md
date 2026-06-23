@@ -978,7 +978,6 @@ not emit `turn/started` and does not accept thread settings overrides.
     "threadId": "thr_123",
     "clientUserMessageId": "client_msg_124",
     "input": [ { "type": "text", "text": "Actually focus on failing tests first." } ],
-    "steerId": "composer-draft-1",
     "expectedTurnId": "turn_456"
 } }
 { "id": 32, "result": { "turnId": "turn_456" } }

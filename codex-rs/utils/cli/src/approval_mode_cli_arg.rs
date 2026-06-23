@@ -41,3 +41,20 @@ impl From<ApprovalModeCliArg> for AskForApproval {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_and_auto_approve_convert_to_distinct_policies() {
+        assert!(matches!(
+            AskForApproval::from(ApprovalModeCliArg::Never),
+            AskForApproval::Never
+        ));
+        assert!(matches!(
+            AskForApproval::from(ApprovalModeCliArg::AutoApprove),
+            AskForApproval::AutoApprove
+        ));
+    }
+}

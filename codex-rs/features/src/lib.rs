@@ -1326,4 +1326,7 @@ pub fn unstable_features_warning_event(
 }
 
 #[cfg(test)]
+#[path = "removed_fork_features_tests.rs"]
+mod removed_fork_features_tests;
+#[cfg(test)]
 mod tests;

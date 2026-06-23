@@ -231,11 +231,77 @@ fn is_exact_matcher(matcher: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use codex_protocol::protocol::HookEventName;
+    use codex_utils_absolute_path::test_support::PathBufExt;
+    use codex_utils_absolute_path::test_support::test_path_buf;
     use pretty_assertions::assert_eq;
+    use serde_json::json;
 
+    use super::command_input_tool_fields;
+    use super::matcher_inputs;
     use super::matcher_pattern_for_event;
     use super::matches_matcher;
     use super::validate_matcher_pattern;
+
+    #[test]
+    fn matcher_inputs_keep_canonical_tool_name_first() {
+        let aliases = vec!["Write".to_string()];
+
+        assert_eq!(
+            matcher_inputs("apply_patch", &aliases),
+            vec!["apply_patch", "Write"]
+        );
+    }
+
+    #[tokio::test]
+    async fn multi_file_apply_patch_input_is_not_translated() {
+        let cwd = test_path_buf("/tmp").abs();
+        let tool_input = json!({
+            "command": "*** Begin Patch\n*** Add File: first.txt\n+one\n*** Add File: second.txt\n+two\n*** End Patch\n",
+        });
+
+        let (tool_name, translated_input) =
+            command_input_tool_fields("apply_patch", &tool_input, &cwd).await;
+
+        assert_eq!(tool_name, "apply_patch");
+        assert_eq!(translated_input, tool_input);
+    }
+
+    #[tokio::test]
+    async fn single_file_apply_patch_add_is_translated_to_write_input() {
+        let cwd = test_path_buf("/tmp").abs();
+        let tool_input = json!({
+            "command": "*** Begin Patch\n*** Add File: created.txt\n+hello\n*** End Patch\n",
+        });
+
+        let (tool_name, translated_input) =
+            command_input_tool_fields("apply_patch", &tool_input, &cwd).await;
+
+        assert_eq!(tool_name, "Write");
+        assert_eq!(
+            translated_input,
+            json!({
+                "file_path": "/tmp/created.txt",
+                "content": "hello\n",
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn single_file_apply_patch_delete_is_not_translated() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let file_path = dir.path().join("delete-me.txt");
+        std::fs::write(&file_path, "remove me\n").expect("write file");
+        let cwd = dir.path().to_path_buf().abs();
+        let tool_input = json!({
+            "command": "*** Begin Patch\n*** Delete File: delete-me.txt\n*** End Patch\n",
+        });
+
+        let (tool_name, translated_input) =
+            command_input_tool_fields("apply_patch", &tool_input, &cwd).await;
+
+        assert_eq!(tool_name, "apply_patch");
+        assert_eq!(translated_input, tool_input);
+    }
 
     #[test]
     fn matcher_omitted_matches_all_occurrences() {

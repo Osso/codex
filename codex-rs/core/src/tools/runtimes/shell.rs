@@ -25,6 +25,7 @@ use crate::tools::runtimes::RuntimePathPrepends;
 #[cfg(unix)]
 use crate::tools::runtimes::apply_zsh_fork_path_prepend;
 use crate::tools::runtimes::build_sandbox_command;
+use crate::tools::runtimes::command_from_permission_prompt_updated_input;
 use crate::tools::runtimes::disable_powershell_profile_for_elevated_windows_sandbox;
 use crate::tools::runtimes::exec_env_for_sandbox_permissions;
 use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
@@ -39,7 +40,7 @@ use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::tools::sandboxing::managed_network_for_sandbox_permissions;
 use crate::tools::sandboxing::sandbox_permissions_preserving_denied_reads;
-use crate::tools::sandboxing::with_cached_approval;
+use crate::tools::sandboxing::with_cached_command_approval;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -48,6 +49,7 @@ use codex_sandboxing::SandboxablePreference;
 use codex_shell_command::powershell::prefix_powershell_script_with_utf8;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use futures::future::BoxFuture;
+use serde_json::Value;
 use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
@@ -89,6 +91,7 @@ pub(crate) enum ShellRuntimeBackend {
 
 pub struct ShellRuntime {
     backend: ShellRuntimeBackend,
+    permission_prompt_updated_input: Option<Value>,
 }
 
 #[derive(serde::Serialize, Clone, Debug, Eq, PartialEq, Hash)]
@@ -102,7 +105,10 @@ pub(crate) struct ApprovalKey {
 
 impl ShellRuntime {
     pub(crate) fn for_shell_command(backend: ShellRuntimeBackend) -> Self {
-        Self { backend }
+        Self {
+            backend,
+            permission_prompt_updated_input: None,
+        }
     }
 
     fn stdout_stream(ctx: &ToolCtx) -> Option<crate::exec::StdoutStream> {
@@ -169,27 +175,37 @@ impl Approvable<ShellRequest> for ShellRuntime {
                 )
                 .await;
             }
-            with_cached_approval(&session.services, "shell", keys, move || async move {
-                let available_decisions = None;
-                session
-                    .request_command_approval(
-                        turn,
-                        call_id,
-                        /*approval_id*/ None,
-                        environment_id,
-                        command,
-                        cwd,
-                        reason,
-                        ctx.network_approval_context.clone(),
-                        req.exec_approval_requirement
-                            .proposed_execpolicy_amendment()
-                            .cloned(),
-                        req.additional_permissions.clone(),
-                        available_decisions,
-                    )
-                    .await
-            })
-            .await
+            let outcome = with_cached_command_approval(
+                &session.services,
+                "shell",
+                keys,
+                move || async move {
+                    let available_decisions = None;
+                    session
+                        .request_command_approval_outcome(
+                            turn,
+                            crate::session::CommandApprovalRequest {
+                                call_id,
+                                approval_id: None,
+                                environment_id,
+                                command,
+                                cwd,
+                                reason,
+                                network_approval_context: ctx.network_approval_context.clone(),
+                                proposed_execpolicy_amendment: req
+                                    .exec_approval_requirement
+                                    .proposed_execpolicy_amendment()
+                                    .cloned(),
+                                additional_permissions: req.additional_permissions.clone(),
+                                available_decisions,
+                            },
+                        )
+                        .await
+                },
+            )
+            .await;
+            self.permission_prompt_updated_input = outcome.updated_input;
+            outcome.decision
         })
     }
 
@@ -278,8 +294,19 @@ impl ToolRuntime<ShellRequest, ExecToolCallOutput> for ShellRuntime {
         };
         #[cfg(not(unix))]
         let runtime_path_prepends = RuntimePathPrepends::default();
+        let rewritten_command = self
+            .permission_prompt_updated_input
+            .take()
+            .map(|updated_input| {
+                command_from_permission_prompt_updated_input(&updated_input, shell)
+            })
+            .transpose()?;
+        let base_command = rewritten_command
+            .as_ref()
+            .map(|rewrite| rewrite.command.as_slice())
+            .unwrap_or(req.command.as_slice());
         let command = maybe_wrap_shell_lc_with_snapshot(
-            &req.command,
+            base_command,
             shell,
             shell_snapshot_location.as_ref(),
             &explicit_env_overrides,

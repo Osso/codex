@@ -198,7 +198,7 @@ impl ChatWidget {
         // Queued follow-up input and active goal continuation both start the
         // next turn immediately, so notifying at that boundary would feel like
         // a false "needs attention".
-        if !follow_up_started && !active_goal_continuing {
+        if !follow_up_started && !active_goal_continuing && !had_pending_steers {
             self.notify(Notification::AgentTurnComplete {
                 response: notification_response,
             });

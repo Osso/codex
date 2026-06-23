@@ -793,6 +793,85 @@ status_line_use_colors = false
     );
 }
 
+#[tokio::test]
+async fn load_config_accepts_tui_markdown_hex_colors() -> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    let cfg = ConfigToml {
+        tui: Some(Tui {
+            strong_color: Some("#E6B450".to_string()),
+            code_color: Some("d19a66".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let config = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+
+    assert_eq!(
+        (config.tui_strong_color, config.tui_code_color),
+        (Some("#E6B450".to_string()), Some("d19a66".to_string()))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn load_config_rejects_invalid_tui_strong_color() -> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    let cfg = ConfigToml {
+        tui: Some(Tui {
+            strong_color: Some("not-a-color".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let err = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await
+    .expect_err("invalid strong color should fail config load");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("tui.strong_color"));
+    assert!(err.to_string().contains("hex color"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn load_config_rejects_invalid_tui_code_color() -> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    let cfg = ConfigToml {
+        tui: Some(Tui {
+            code_color: Some("#12345x".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let err = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await
+    .expect_err("invalid code color should fail config load");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("tui.code_color"));
+    assert!(err.to_string().contains("hex color"));
+
+    Ok(())
+}
+
 #[test]
 fn config_toml_deserializes_terminal_resize_reflow_config() {
     let toml = r#"
@@ -9535,6 +9614,28 @@ async fn explicit_approval_policy_falls_back_when_disallowed_by_requirements() -
     assert_eq!(
         config.permissions.approval_policy.value(),
         AskForApproval::OnRequest
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_policy_auto_approve_loads_from_config() -> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    std::fs::write(
+        codex_home.path().join(CONFIG_TOML_FILE),
+        r#"approval_policy = "auto-approve"
+"#,
+    )?;
+
+    let config = ConfigBuilder::without_managed_config_for_tests()
+        .codex_home(codex_home.path().to_path_buf())
+        .fallback_cwd(Some(codex_home.path().to_path_buf()))
+        .build()
+        .await?;
+
+    assert_eq!(
+        config.permissions.approval_policy.value(),
+        AskForApproval::AutoApprove
     );
     Ok(())
 }

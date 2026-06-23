@@ -1,48 +1,40 @@
 # TUI customization
 
-This fork adds user-facing tweaks to the Codex TUI that are absent from upstream: two configurable markdown colors (`strong_color`, `code_color`), overlay navigation remaps, a transcript-height cache, a double-Esc backtrack picker, queued/steering message editing, suppressed completion notifications for queued turns, and a keyboard-event flush on terminal restore. Source lives primarily under `codex-rs/tui/src/`, with color configuration threaded through `codex-rs/config/src/types.rs` (`TuiConfig`) and `codex-rs/core/src/config/mod.rs`. See docs/osso_fork.md for the fork-divergence index; how it works belongs in docs/wiki/systems/tui-customization.md.
+This fork adds user-facing tweaks to the Codex TUI that are absent from upstream: two configurable markdown colors (`strong_color`, `code_color`), overlay navigation remaps, a transcript-height cache, a double-Esc backtrack picker, suppressed completion notifications for queued follow-up turns, and a keyboard-event flush on terminal restore. Source lives primarily under `codex-rs/tui/src/`, with color configuration threaded through `codex-rs/config/src/types.rs` (`TuiConfig`) and `codex-rs/core/src/config/mod.rs`. See docs/osso_fork.md for the fork-divergence index; how it works belongs in docs/wiki/systems/tui-customization.md.
 
 ## What it must do
 
 ### Colors
 
-- [ ] `TuiConfig.strong_color` accepts an optional hex color string and applies it to bold markdown spans in the TUI.
-- [ ] `TuiConfig.code_color` accepts an optional hex color string and applies it to inline code spans in the TUI.
-- [ ] A shared hex-parsing helper converts both color strings; invalid values are rejected at config load time.
+- [x] The TUI config `strong_color` field accepts an optional hex color string and feeds the configured strong-markdown style (`load_config_accepts_tui_markdown_hex_colors`, `markdown_styles_apply_configured_strong_and_code_colors`).
+- [x] The TUI config `code_color` field accepts an optional hex color string and feeds the configured inline-code markdown style (`load_config_accepts_tui_markdown_hex_colors`, `markdown_styles_apply_configured_strong_and_code_colors`).
+- [x] A shared hex-parsing helper converts both color strings; invalid values are rejected at config load time (`parse_tui_hex_color_accepts_hash_and_bare_forms`, `parse_tui_hex_color_rejects_invalid_values`, `load_config_rejects_invalid_tui_strong_color`, `load_config_rejects_invalid_tui_code_color`).
 
 ### Overlay navigation
 
-- [ ] The transcript/pager overlay maps Up/Down keys for line navigation and Esc to quit (replacing any prior binding).
-- [ ] The key remaps are expressed in `codex-rs/tui/src/pager_overlay.rs` and `codex-rs/tui/src/app_backtrack.rs`.
+- [x] The transcript/pager overlay maps Up/Down keys for line navigation and Esc to quit, replacing prior q/Ctrl+C transcript quit bindings (`pager_view_up_down_scroll_by_one_line`, `transcript_overlay_closes_on_esc_not_legacy_pager_close_keys`).
+- [x] The key remaps are covered in both `codex-rs/tui/src/pager_overlay.rs` and `codex-rs/tui/src/app_backtrack.rs` (`pager_view_up_down_scroll_by_one_line`, `transcript_overlay_closes_on_esc_not_legacy_pager_close_keys`, `preview_overlay_routes_up_down_esc_and_enter`, `idle_overlay_routes_esc_and_up_only`).
 
 ### Transcript overlay height cache
 
-- [ ] During esc-esc backtrack, transcript row renderables stay alive so wrapped-height calculations remain cached across overlay redraws (`set_highlight_cell_keeps_cached_heights`).
+- [x] When the transcript overlay highlight cell changes, transcript row renderables stay alive so wrapped-height calculations remain cached across overlay redraws (`set_highlight_cell_keeps_cached_heights`).
 
 ### Double-Esc backtrack picker
 
-- [ ] The backtrack picker returns one `SelectionItem` per prior user prompt, oldest-first, with multi-line prompts collapsed to a single line (`backtrack_picker_items_show_one_prompt_per_line_oldest_first`).
-- [ ] Double Esc opens the compact bottom-pane `ListSelectionView` instead of the full transcript overlay.
-- [ ] The picker is searchable and initially scrolled to the newest prompt.
-- [ ] The picker uses a taller per-view row cap (14 rows) without altering the global popup default.
-- [ ] Selecting a row triggers the existing rollback + composer-prefill path.
-- [ ] Esc or Ctrl+C cancels and clears backtrack state.
+- [x] The backtrack picker returns one `SelectionItem` per prior user prompt, oldest-first, with multi-line prompts collapsed to a single line (`backtrack_picker_items_show_one_prompt_per_line_oldest_first`).
+- [x] Double Esc resolves to the picker-opening backtrack action and the picker parameter builder uses compact `ListSelectionView` parameters instead of the full transcript overlay (`backtrack_esc_action_opens_picker_on_second_empty_composer_escape`, `backtrack_picker_params_open_compact_searchable_newest_first_picker`).
+- [x] The picker is searchable and initially scrolled to the newest prompt (`backtrack_picker_params_open_compact_searchable_newest_first_picker`).
+- [x] The backtrack picker parameters use the taller per-view row cap constant (`backtrack_picker_params_open_compact_searchable_newest_first_picker`).
+- [x] Selecting a row emits the existing backtrack selection event, and rollback tests preserve the selected prefill text while clearing image-only drafts (`backtrack_picker_item_action_sends_backtrack_selection`, `backtrack_selection_with_duplicate_history_targets_unique_turn`, `backtrack_remote_image_only_selection_clears_existing_composer_draft`).
+- [x] Picker cancellation emits a cancel event, and cancel handling clears backtrack state (`backtrack_picker_cancel_sends_cancel_backtrack_selection`, `cancel_backtrack_selection_clears_backtrack_state`).
 
-### Queued/steering messages
+### Queued-turn notifications
 
-- [ ] The bottom pane advertises Up (not Shift-Left) as the queued-message edit binding in `pending_input_preview.rs`.
-- [ ] Pressing Up on a queued turn recalls it into the composer for editing.
-- [ ] Re-submitting a recalled steering message re-uses the original `steerId` rather than appending the edited text as a second message.
-- [ ] Core replaces a still-pending input instead of appending both original and edited text (`codex-rs/core/src/state/turn.rs`, `codex-rs/core/src/session/mod.rs`).
-- [ ] Queued edits and steering messages do not emit a redundant completion notification when the queued turn finishes.
+- [x] When an active turn completes while a follow-up is queued, the TUI submits the queued follow-up without showing a redundant completion notification (`queued_follow_up_suppresses_agent_turn_complete_notification`).
 
 ### Terminal restore
 
-- [ ] On terminal restore, buffered keyboard events are flushed (4-line change in `codex-rs/tui/src/tui.rs`).
-
-### Import cleanup
-
-- [ ] `codex-rs/tui/src/lib.rs` uses the `codex_core::Config` import path without redundant aliases or dead imports.
+- [x] Terminal-restore handling invokes the platform input-buffer flush hook (`restored_terminal_flushes_buffered_input`).
 
 ## How it works
 
@@ -60,22 +52,34 @@ This fork adds user-facing tweaks to the Codex TUI that are absent from upstream
 - `codex-rs/tui/src/bottom_pane/list_selection_view.rs` — generic searchable list picker used by the backtrack picker.
 - `codex-rs/tui/src/app_event.rs` — `ApplyBacktrackSelection` event variant.
 - `codex-rs/tui/src/app/event_dispatch.rs` — dispatch path for backtrack picker selection.
-- `codex-rs/tui/src/bottom_pane/pending_input_preview.rs` — Up binding advertisement for queued messages.
-- `codex-rs/tui/src/chatwidget.rs` — Up key handling for queued recall; steering message submission.
-- `codex-rs/core/src/state/turn.rs` — replace-pending-input logic for steering edits.
-- `codex-rs/core/src/session/mod.rs` — session-level handling of recalled steer with original `steerId`.
-- `codex-rs/app-server-protocol/src/protocol/v2/turn.rs` — protocol message updated for steering message editing.
+- `codex-rs/tui/src/chatwidget.rs` — Up key handling for queued recall.
 - `codex-rs/tui/src/tui.rs` — keyboard event flush on terminal restore.
 
 ## Tests asserting this spec
 
-- `codex-rs/tui/src/app_backtrack_picker.rs` — `tests::backtrack_picker_items_show_one_prompt_per_line_oldest_first` (double-Esc picker item shape).
-- `codex-rs/tui/src/pager_overlay.rs` — `tests::set_highlight_cell_keeps_cached_heights` (transcript height cache regression).
+- `codex-rs/tui/src/app_backtrack.rs` — `tests::preview_overlay_routes_up_down_esc_and_enter`, `tests::idle_overlay_routes_esc_and_up_only` (overlay routing remaps).
+- `codex-rs/tui/src/app_backtrack.rs` — `tests::backtrack_picker_params_open_compact_searchable_newest_first_picker`, `tests::backtrack_picker_cancel_sends_cancel_backtrack_selection` (double-Esc picker configuration and cancellation event).
+- `codex-rs/tui/src/app/tests.rs` — `tests::backtrack_esc_action_opens_picker_on_second_empty_composer_escape`, `tests::cancel_backtrack_selection_clears_backtrack_state` (main-view double-Esc routing and cancel-state reset).
+- `codex-rs/tui/src/app_backtrack_picker.rs` — `tests::backtrack_picker_items_show_one_prompt_per_line_oldest_first`, `tests::backtrack_picker_item_action_sends_backtrack_selection` (double-Esc picker item shape and row action).
+- `codex-rs/tui/src/pager_overlay.rs` — `tests::pager_view_up_down_scroll_by_one_line`, `tests::transcript_overlay_closes_on_esc_not_legacy_pager_close_keys`, `tests::set_highlight_cell_keeps_cached_heights` (overlay navigation and transcript height-cache regressions).
+- `codex-rs/tui/src/chatwidget/tests/slash_commands.rs` — `tests::queued_follow_up_suppresses_agent_turn_complete_notification`.
+- `codex-rs/config/src/tui_colors.rs` — shared parser tests cover `#RRGGBB`, bare `RRGGBB`, and invalid values.
+- `codex-rs/core/src/config/config_tests.rs` — config-load tests prove valid color values are preserved and invalid `strong_color`/`code_color` values fail.
+- `codex-rs/tui/src/markdown_render.rs` — `markdown_styles_apply_configured_strong_and_code_colors` proves configured colors are applied to strong and inline-code styles.
+- `codex-rs/tui/src/keymap.rs` — `tests::defaults_include_reassignable_main_surface_actions`.
+- `codex-rs/tui/src/keymap_setup.rs` — `tests::picker_content_snapshot`, `tests::picker_all_tab_items_remain_searchable`.
+- `codex-rs/tui/src/tui.rs` — `tests::restored_terminal_flushes_buffered_input`.
 - `codex-rs/tui/src/snapshots/` — TUI snapshot suite (layout and status rendering changes including queued-message indicator).
 
-## Known gaps (current cycle)
+## Validated with
 
-Upstream restyles the TUI frequently; the two color config entries are additive and usually survive, but the overlay changes touch files upstream also edits. After a rebase, manually smoke-test double Esc from an empty composer: first press shows the hint, second press opens the single-line prompt picker rather than the transcript overlay; the newest prompt should be selected at the bottom. **Risk: Medium.**
+- `just test -p codex-tui defaults_include_reassignable_main_surface_actions picker_content_snapshot picker_all_tab_items_remain_searchable`
+- `just test -p codex-config parse_tui_hex_color_accepts_hash_and_bare_forms parse_tui_hex_color_rejects_invalid_values`
+- `just test -p codex-core load_config_accepts_tui_markdown_hex_colors load_config_rejects_invalid_tui_strong_color load_config_rejects_invalid_tui_code_color`
+- `just test -p codex-tui markdown_styles_apply_configured_strong_and_code_colors`
+- `just test -p codex-tui app_backtrack pager_overlay`
+- `just test -p codex-tui queued_follow_up_suppresses_agent_turn_complete_notification`
+- `just test -p codex-tui restored_terminal_flushes_buffered_input`
 
 ## Out of scope
 

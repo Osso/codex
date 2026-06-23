@@ -25,6 +25,7 @@ use codex_sandboxing::SandboxCommand;
 use codex_sandboxing::SandboxType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
+use serde_json::Value;
 use std::collections::HashMap;
 #[cfg(unix)]
 use std::path::Path;
@@ -32,6 +33,47 @@ use std::path::Path;
 pub(crate) mod apply_patch;
 pub(crate) mod shell;
 pub(crate) mod unified_exec;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RewrittenCommand {
+    pub(crate) command: Vec<String>,
+    pub(crate) hook_command: String,
+}
+
+pub(crate) fn command_from_permission_prompt_updated_input(
+    updated_input: &Value,
+    shell: &Shell,
+) -> Result<RewrittenCommand, ToolError> {
+    if let Some(command) = updated_input.get("command").and_then(Value::as_str) {
+        return Ok(RewrittenCommand {
+            command: shell.derive_exec_args(command, /*use_login_shell*/ false),
+            hook_command: command.to_string(),
+        });
+    }
+
+    if let Some(argv) = updated_input.get("argv").and_then(Value::as_array) {
+        let command = argv
+            .iter()
+            .map(|value| {
+                value.as_str().map(str::to_string).ok_or_else(|| {
+                    ToolError::Rejected(
+                        "permission prompt updatedInput.argv must contain only strings".to_string(),
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let hook_command = codex_shell_command::parse_command::shlex_join(&command);
+        return Ok(RewrittenCommand {
+            command,
+            hook_command,
+        });
+    }
+
+    Err(ToolError::Rejected(
+        "permission prompt updatedInput must include string `command` or string-array `argv`"
+            .to_string(),
+    ))
+}
 
 /// Shared helper to construct sandbox transform inputs from a tokenized command line and native
 /// working directory. Validates that at least a program is present.

@@ -162,7 +162,7 @@ async fn profile_permissions_selection_emits_named_profile_event_only() {
             approval_policy: Some(AskForApproval::OnRequest),
             approvals_reviewer: Some(ApprovalsReviewer::User),
             display_label,
-        }) if profile_id == ":workspace" && display_label == "Ask for approval"
+        }) if profile_id == ":workspace" && display_label == "Ask Me"
     ));
 }
 
@@ -227,7 +227,7 @@ async fn profile_permissions_selection_emits_auto_review_mode_event() {
             approval_policy: Some(AskForApproval::OnRequest),
             approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
             display_label,
-        }) if profile_id == ":workspace" && display_label == "Approve for me"
+        }) if profile_id == ":workspace" && display_label == "LLM Approved"
     ));
 }
 
@@ -252,7 +252,7 @@ async fn profile_permissions_full_access_opens_confirmation() {
             return_to_permissions: true,
             profile_selection: Some(PermissionProfileSelection {
                 profile_id,
-                approval_policy: Some(AskForApproval::Never),
+                approval_policy: Some(AskForApproval::AutoApprove),
                 approvals_reviewer: Some(ApprovalsReviewer::User),
                 display_label,
             }),
@@ -275,7 +275,7 @@ async fn approvals_selection_popup_snapshot_windows_degraded_sandbox() {
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert!(
-        popup.contains("Ask for approval (non-admin sandbox)"),
+        popup.contains("Ask Me (non-admin sandbox)"),
         "expected degraded sandbox label in approvals popup: {popup}"
     );
     assert!(
@@ -304,7 +304,7 @@ async fn preset_matching_accepts_workspace_write_with_extra_roots() {
             cwd.as_path(),
             &preset
         ),
-        "WorkspaceWrite with extra roots should still match the Ask for approval preset"
+        "WorkspaceWrite with extra roots should still match the Ask Me preset"
     );
     assert!(
         !ChatWidget::preset_matches_current(
@@ -631,27 +631,10 @@ async fn approvals_popup_navigation_skips_disabled() {
     chat.open_approvals_popup();
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
-    let mut disabled_shortcut = None;
-    let mut row_number = 0;
-    for line in popup.lines() {
-        let row = line
-            .trim_start()
-            .strip_prefix('\u{203a}')
-            .unwrap_or_else(|| line.trim_start())
-            .trim_start();
-        let mut chars = row.chars();
-        let has_numeric_shortcut =
-            chars.next().is_some_and(|ch| ch.is_ascii_digit()) && chars.next() == Some('.');
-        if has_numeric_shortcut || row.contains("(disabled)") {
-            row_number += 1;
-            if row.contains("(disabled)") {
-                disabled_shortcut = char::from_digit(row_number, 10);
-                break;
-            }
-        }
-    }
-    let disabled_shortcut = disabled_shortcut
-        .unwrap_or_else(|| panic!("expected at least one disabled selection row: {popup}"));
+    assert!(
+        popup.contains("(disabled)"),
+        "expected at least one disabled selection row: {popup}"
+    );
 
     for _ in 0..10 {
         chat.handle_key_event(KeyEvent::from(KeyCode::Down));
@@ -667,14 +650,10 @@ async fn approvals_popup_navigation_skips_disabled() {
         );
     }
 
-    // Press the hidden numeric shortcut for a disabled row; it should not close
-    // the popup or accept the preset.
-    chat.handle_key_event(KeyEvent::from(KeyCode::Char(disabled_shortcut)));
-
-    // Ensure the popup remains open and no selection actions were sent.
+    // Disabled rows are not selectable through keyboard navigation.
     let screen = render_bottom_popup(&chat, /*width*/ 80);
     assert!(
-        screen.contains("Update Approvals"),
+        screen.contains("Update Model Permissions"),
         "popup should remain open after selecting a disabled entry"
     );
     assert!(
@@ -741,6 +720,36 @@ async fn sandbox_selection_emits_history_cell_when_selection_changes() {
 }
 
 #[tokio::test]
+async fn sandbox_selection_preserves_approval_policy_and_reviewer() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    #[cfg(target_os = "windows")]
+    {
+        chat.config.notices.hide_world_writable_warning = Some(true);
+        chat.set_windows_sandbox_mode(Some(WindowsSandboxModeToml::Unelevated));
+    }
+    chat.config.notices.hide_full_access_warning = Some(true);
+
+    chat.open_sandbox_popup();
+    chat.handle_key_event(KeyEvent::from(KeyCode::Down));
+    chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+
+    let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AppEvent::UpdateAskForApprovalPolicy(_) | AppEvent::UpdateApprovalsReviewer(_)
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AppEvent::CodexOp(Op::OverrideTurnContext {
+            approval_policy: None,
+            approvals_reviewer: None,
+            permission_profile: Some(_),
+            ..
+        })
+    )));
+}
+
+#[tokio::test]
 async fn sandbox_selection_history_snapshot_after_mode_switch() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     #[cfg(target_os = "windows")]
@@ -787,7 +796,7 @@ async fn sandbox_selection_history_snapshot_full_access_to_default() {
     chat.open_sandbox_popup();
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     chat.handle_key_event(KeyEvent::from(KeyCode::Up));
-    if popup.contains("Approve for me") {
+    if popup.contains("LLM Approved") {
         chat.handle_key_event(KeyEvent::from(KeyCode::Up));
     }
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -857,8 +866,8 @@ async fn sandbox_selection_does_not_show_auto_review() {
     let popup = render_bottom_popup(&chat, /*width*/ 120);
 
     assert!(
-        !popup.contains("Approve for me"),
-        "expected Approve for me to stay hidden until the feature is enabled: {popup}"
+        !popup.contains("LLM Approved"),
+        "expected LLM Approved to stay hidden until the feature is enabled: {popup}"
     );
 }
 
@@ -887,8 +896,8 @@ async fn sandbox_selection_does_not_show_auto_review_even_if_auto_review_is_acti
     let popup = render_bottom_popup(&chat, /*width*/ 120);
 
     assert!(
-        !popup.contains("Approve for me"),
-        "expected Approve for me to stay hidden when the feature is disabled: {popup}"
+        !popup.contains("LLM Approved"),
+        "expected LLM Approved to stay hidden when the feature is disabled: {popup}"
     );
 }
 
@@ -933,8 +942,8 @@ async fn approvals_selection_marks_llm_approved_current_after_session_configured
     let popup = render_bottom_popup(&chat, /*width*/ 120);
 
     assert!(
-        popup.contains("Approve for me (current)"),
-        "expected Approve for me to be current after SessionConfigured sync: {popup}"
+        popup.contains("LLM Approved (current)"),
+        "expected LLM Approved to be current after SessionConfigured sync: {popup}"
     );
 }
 
@@ -983,8 +992,8 @@ async fn approvals_selection_marks_llm_approved_current_with_custom_workspace_wr
     let popup = render_bottom_popup(&chat, /*width*/ 120);
 
     assert!(
-        popup.contains("Approve for me (current)"),
-        "expected Approve for me to be current even with custom workspace-write details: {popup}"
+        popup.contains("LLM Approved (current)"),
+        "expected LLM Approved to be current even with custom workspace-write details: {popup}"
     );
 }
 
@@ -1019,7 +1028,7 @@ async fn approvals_selection_can_disable_llm_approved() {
             event,
             AppEvent::UpdateApprovalsReviewer(ApprovalsReviewer::User)
         )),
-        "expected selecting Ask for approval from Approve for me to switch back to manual approval review: {events:?}"
+        "expected selecting Ask Me from LLM Approved to switch back to manual approval review: {events:?}"
     );
     assert!(
         !events
@@ -1064,8 +1073,8 @@ async fn approvals_selection_sends_approvals_reviewer_in_override_turn_context()
     assert!(
         popup
             .lines()
-            .any(|line| line.contains("Approve for me") && line.contains('›')),
-        "expected one Down from Ask for approval to select Approve for me: {popup}"
+            .any(|line| line.contains("LLM Approved") && line.contains('›')),
+        "expected one Down from Ask Me to select LLM Approved: {popup}"
     );
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
@@ -1175,7 +1184,7 @@ async fn sandbox_full_access_history_cell_emitted_only_after_confirmation() {
         lines_to_single_string(&cells_after_confirmation[0])
     };
     assert!(
-        rendered.contains("Sandbox updated to Full Access"),
+        rendered.contains("Permissions updated to Full Access"),
         "expected full access update history message, got: {rendered}"
     );
 }

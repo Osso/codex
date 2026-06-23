@@ -27,7 +27,6 @@ use codex_app_server_protocol::RateLimitSnapshot;
 use codex_app_server_protocol::RateLimitWindow;
 use codex_app_server_protocol::SpendControlLimitSnapshot;
 use codex_config::LoaderOverrides;
-use codex_model_provider_info::ModelProviderAwsAuthInfo;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_models_manager::test_support::construct_model_info_offline_for_tests;
 use codex_models_manager::test_support::get_model_offline_for_tests;
@@ -339,7 +338,7 @@ async fn status_permissions_non_default_workspace_write_uses_workspace_label() {
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Custom (workspace with network access, Ask for approval)")
+        Some("Custom (workspace with network access, Ask Me)")
     );
 }
 
@@ -362,7 +361,7 @@ async fn status_permissions_named_read_only_profile_shows_builtin_label() {
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Read Only (Ask for approval)")
+        Some("Read Only (Ask Me)")
     );
 }
 
@@ -392,7 +391,7 @@ async fn status_permissions_read_only_profile_shows_additional_writable_roots() 
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Read Only (Ask for approval)")
+        Some("Read Only (Ask Me)")
     );
 }
 
@@ -415,7 +414,7 @@ async fn status_permissions_named_workspace_profile_shows_builtin_label() {
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Workspace (Ask for approval)")
+        Some("Workspace (Ask Me)")
     );
 }
 
@@ -439,7 +438,53 @@ async fn status_permissions_workspace_auto_review_shows_reviewer_label() {
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Workspace (Approve for me)")
+        Some("Workspace (LLM Approved)")
+    );
+}
+
+#[tokio::test]
+async fn status_permissions_workspace_never_shows_never_label() {
+    let temp_home = TempDir::new().expect("temp home");
+    let mut config = test_config(&temp_home).await;
+    config
+        .permissions
+        .approval_policy
+        .set(AskForApproval::Never.to_core())
+        .expect("set approval policy");
+    config
+        .permissions
+        .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::active(
+            PermissionProfile::workspace_write(),
+            ActivePermissionProfile::new(BUILT_IN_PERMISSION_PROFILE_WORKSPACE),
+        ))
+        .expect("set permission profile");
+
+    assert_eq!(
+        permissions_text_for(&config).as_deref(),
+        Some("Workspace (never)")
+    );
+}
+
+#[tokio::test]
+async fn status_permissions_workspace_auto_approve_shows_auto_approve_label() {
+    let temp_home = TempDir::new().expect("temp home");
+    let mut config = test_config(&temp_home).await;
+    config
+        .permissions
+        .approval_policy
+        .set(AskForApproval::AutoApprove.to_core())
+        .expect("set approval policy");
+    config
+        .permissions
+        .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::active(
+            PermissionProfile::workspace_write(),
+            ActivePermissionProfile::new(BUILT_IN_PERMISSION_PROFILE_WORKSPACE),
+        ))
+        .expect("set permission profile");
+
+    assert_eq!(
+        permissions_text_for(&config).as_deref(),
+        Some("Workspace (auto-approve)")
     );
 }
 
@@ -468,7 +513,7 @@ async fn status_permissions_named_profile_shows_additional_writable_roots() {
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Workspace (Ask for approval)")
+        Some("Workspace (Ask Me)")
     );
 }
 
@@ -497,10 +542,7 @@ async fn status_permissions_workspace_roots_show_additional_directories() {
 
     assert_eq!(
         permissions_text_for(&config),
-        Some(format!(
-            "Workspace [{}] (Ask for approval)",
-            extra_root.display()
-        ))
+        Some(format!("Workspace [{}] (Ask Me)", extra_root.display()))
     );
 }
 
@@ -533,10 +575,7 @@ async fn status_permissions_workspace_roots_include_profile_defined_directories(
 
     assert_eq!(
         permissions_text_for(&config),
-        Some(format!(
-            "Workspace [{}] (Ask for approval)",
-            profile_root.display()
-        ))
+        Some(format!("Workspace [{}] (Ask Me)", profile_root.display()))
     );
 }
 
@@ -564,7 +603,7 @@ async fn status_permissions_broadened_workspace_profile_shows_builtin_label() {
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Workspace with network access (Ask for approval)")
+        Some("Workspace with network access (Ask Me)")
     );
 }
 
@@ -582,7 +621,7 @@ async fn status_permissions_user_defined_profile_shows_name() {
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Profile locked (read-only, Ask for approval)")
+        Some("Profile locked (read-only, Ask Me)")
     );
 }
 
@@ -638,9 +677,7 @@ async fn status_model_provider_uses_bedrock_runtime_base_url_and_gates_usage_lin
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model_provider_id = "amazon-bedrock".to_string();
-    config.model_provider = ModelProviderInfo::create_openai_provider(Some(
-        "https://bedrock-mantle.us-east-1.api.aws/openai/v1".to_string(),
-    ));
+    config.model_provider = ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None);
     let usage = TokenUsage::default();
     let captured_at = chrono::Local
         .with_ymd_and_hms(2024, 1, 2, 3, 4, 5)
@@ -803,7 +840,7 @@ async fn status_permissions_full_disk_managed_with_network_is_danger_full_access
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Custom (danger-full-access, Ask for approval)")
+        Some("Custom (danger-full-access, Ask Me)")
     );
 }
 
@@ -826,7 +863,7 @@ async fn status_permissions_full_disk_managed_without_network_is_external_sandbo
 
     assert_eq!(
         permissions_text_for(&config).as_deref(),
-        Some("Custom (external-sandbox, Ask for approval)")
+        Some("Custom (external-sandbox, Ask Me)")
     );
 }
 

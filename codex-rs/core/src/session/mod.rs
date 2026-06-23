@@ -39,6 +39,9 @@ use crate::exec_policy::ExecPolicyManager;
 use crate::image_preparation::prepare_response_items;
 use crate::parse_turn_item;
 use crate::realtime_conversation::RealtimeConversationManager;
+use crate::rollout_trace::AgentResultTracePayload;
+use crate::rollout_trace::ThreadStartedTraceMetadata;
+use crate::rollout_trace::ThreadTraceContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::session_prefix::format_inter_agent_completion_message;
 use crate::skills::SkillRenderSideEffects;
@@ -139,9 +142,6 @@ use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_rmcp_client::ElicitationResponse;
 use codex_rollout::state_db;
-use crate::rollout_trace::AgentResultTracePayload;
-use crate::rollout_trace::ThreadStartedTraceMetadata;
-use crate::rollout_trace::ThreadTraceContext;
 use codex_sandboxing::policy_transforms::intersect_permission_profiles;
 use codex_shell_command::parse_command::parse_command;
 use codex_terminal_detection::user_agent;
@@ -305,6 +305,8 @@ use crate::exec_policy::ExecPolicyUpdateError;
 use crate::guardian::GuardianReviewSessionManager;
 use crate::mcp::McpManager;
 use crate::network_policy_decision::execpolicy_network_rule_amendment;
+use crate::permission_prompt::CommandApprovalOutcome;
+use crate::permission_prompt::maybe_decide_command_approval_with_permission_prompt_tool;
 use crate::rollout::map_session_init_error;
 use crate::session_startup_prewarm::SessionStartupPrewarmHandle;
 use crate::shell;
@@ -939,6 +941,19 @@ fn push_prompt_fragment(
             separate_developer_sections.push(fragment.text().to_string());
         }
     }
+}
+
+pub(crate) struct CommandApprovalRequest {
+    pub(crate) call_id: String,
+    pub(crate) approval_id: Option<String>,
+    pub(crate) environment_id: Option<String>,
+    pub(crate) command: Vec<String>,
+    pub(crate) cwd: AbsolutePathBuf,
+    pub(crate) reason: Option<String>,
+    pub(crate) network_approval_context: Option<NetworkApprovalContext>,
+    pub(crate) proposed_execpolicy_amendment: Option<ExecPolicyAmendment>,
+    pub(crate) additional_permissions: Option<AdditionalPermissionProfile>,
+    pub(crate) available_decisions: Option<Vec<ReviewDecision>>,
 }
 
 impl Session {
@@ -2054,25 +2069,65 @@ impl Session {
     /// Note that if `available_decisions` is `None`, then the other fields will
     /// be used to derive the available decisions via
     /// [ExecApprovalRequestEvent::default_available_decisions].
-    #[allow(clippy::too_many_arguments)]
     #[expect(
         clippy::await_holding_invalid_type,
         reason = "active turn checks and turn state updates must remain atomic"
     )]
-    pub async fn request_command_approval(
+    pub(crate) async fn request_command_approval(
         &self,
         turn_context: &TurnContext,
-        call_id: String,
-        approval_id: Option<String>,
-        environment_id: Option<String>,
-        command: Vec<String>,
-        cwd: AbsolutePathBuf,
-        reason: Option<String>,
-        network_approval_context: Option<NetworkApprovalContext>,
-        proposed_execpolicy_amendment: Option<ExecPolicyAmendment>,
-        additional_permissions: Option<AdditionalPermissionProfile>,
-        available_decisions: Option<Vec<ReviewDecision>>,
+        request: CommandApprovalRequest,
     ) -> ReviewDecision {
+        self.request_command_approval_outcome(turn_context, request)
+            .await
+            .decision
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "active turn checks and turn state updates must remain atomic"
+    )]
+    pub(crate) async fn request_command_approval_outcome(
+        &self,
+        turn_context: &TurnContext,
+        request: CommandApprovalRequest,
+    ) -> CommandApprovalOutcome {
+        let CommandApprovalRequest {
+            call_id,
+            approval_id,
+            environment_id,
+            command,
+            cwd,
+            reason,
+            network_approval_context,
+            proposed_execpolicy_amendment,
+            additional_permissions,
+            available_decisions,
+        } = request;
+
+        if matches!(
+            turn_context.config.permissions.approval_policy.value(),
+            AskForApproval::OnRequest
+        ) && network_approval_context.is_none()
+        {
+            let permission_prompt_decision =
+                maybe_decide_command_approval_with_permission_prompt_tool(
+                    turn_context.config.permission_prompt_tool.as_deref(),
+                    &call_id,
+                    &command,
+                    cwd.as_path(),
+                    reason.as_deref(),
+                    &self.services.permission_prompt_session_rule_cache,
+                    |server, tool, arguments| async move {
+                        self.call_tool(&server, &tool, Some(arguments), None).await
+                    },
+                )
+                .await;
+            if let Some(outcome) = permission_prompt_decision {
+                return outcome;
+            }
+        }
+
         //  command-level approvals use `call_id`.
         // `approval_id` is only present for subcommand callbacks (execve intercept)
         let effective_approval_id = approval_id.clone().unwrap_or_else(|| call_id.clone());
@@ -2130,7 +2185,7 @@ impl Session {
             parsed_cmd,
         });
         self.send_event(turn_context, event).await;
-        rx_approve.await.unwrap_or(ReviewDecision::Abort)
+        CommandApprovalOutcome::from_decision(rx_approve.await.unwrap_or(ReviewDecision::Abort))
     }
 
     #[expect(
@@ -3240,7 +3295,10 @@ impl Session {
             &turn_context.config.multi_agent_v2,
             &session_source,
             turn_context.multi_agent_mode,
-            turn_context.config.features.enabled(Feature::MultiAgentMode),
+            turn_context
+                .config
+                .features
+                .enabled(Feature::MultiAgentMode),
         ) {
             items.push(ContextualUserFragment::into(
                 MultiAgentModeInstructions::new(multi_agent_mode),

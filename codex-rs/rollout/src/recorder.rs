@@ -48,6 +48,8 @@ use crate::config::RolloutConfigView;
 use crate::default_client::originator;
 use crate::state_db;
 use crate::state_db::StateDbHandle;
+use chrono::DateTime;
+use chrono::Utc;
 use codex_git_utils::collect_git_info;
 use codex_git_utils::get_git_repo_root;
 use codex_protocol::protocol::GitInfo as ProtocolGitInfo;
@@ -62,11 +64,9 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadSource;
 use codex_state::StateRuntime;
 use codex_state::ThreadMetadataBuilder;
+use codex_utils_path as path_utils;
 use std::time::Duration;
 use std::time::Instant;
-use chrono::DateTime;
-use chrono::Utc;
-use codex_utils_path as path_utils;
 
 /// Writes canonical session rollout items to JSONL.
 ///

@@ -46,15 +46,11 @@ pub(super) async fn resume_thread(
             )
             .await?;
 
-            let rollout_path =
-                thread
-                    .rollout_path
-                    .ok_or_else(|| ThreadStoreError::Internal {
-                        message: format!(
-                            "thread {} does not have a rollout path",
-                            params.thread_id
-                        ),
-                    })?;
+            let rollout_path = thread
+                .rollout_path
+                .ok_or_else(|| ThreadStoreError::Internal {
+                    message: format!("thread {} does not have a rollout path", params.thread_id),
+                })?;
             (rollout_path, history)
         }
     };

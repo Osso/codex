@@ -322,53 +322,52 @@ async fn backfill_scans_existing_rollouts() -> Result<()> {
     let rollout_rel_path = format!("sessions/2026/01/27/rollout-2026-01-27T12-00-00-{uuid}.jsonl");
     let rollout_rel_path_for_hook = rollout_rel_path.clone();
 
-    let mut builder = test_codex()
-        .with_pre_build_hook(move |codex_home| {
-            let rollout_path = codex_home.join(&rollout_rel_path_for_hook);
-            let parent = rollout_path
-                .parent()
-                .expect("rollout path should have parent");
-            fs::create_dir_all(parent).expect("should create rollout directory");
-            let session_meta_line = SessionMetaLine {
-                meta: SessionMeta {
-                    id: thread_id,
-                    forked_from_id: None,
-                    parent_thread_id: None,
-                    timestamp: "2026-01-27T12:00:00Z".to_string(),
-                    cwd: codex_home.to_path_buf(),
-                    originator: "test".to_string(),
-                    cli_version: "test".to_string(),
-                    source: SessionSource::default(),
-                    thread_source: None,
-                    agent_path: None,
-                    agent_nickname: None,
-                    agent_role: None,
-                    model_provider: None,
-                    base_instructions: None,
-                    dynamic_tools: None,
-                    memory_mode: None,
-                    multi_agent_version: None,
-                },
-                git: None,
-            };
+    let mut builder = test_codex().with_pre_build_hook(move |codex_home| {
+        let rollout_path = codex_home.join(&rollout_rel_path_for_hook);
+        let parent = rollout_path
+            .parent()
+            .expect("rollout path should have parent");
+        fs::create_dir_all(parent).expect("should create rollout directory");
+        let session_meta_line = SessionMetaLine {
+            meta: SessionMeta {
+                id: thread_id,
+                forked_from_id: None,
+                parent_thread_id: None,
+                timestamp: "2026-01-27T12:00:00Z".to_string(),
+                cwd: codex_home.to_path_buf(),
+                originator: "test".to_string(),
+                cli_version: "test".to_string(),
+                source: SessionSource::default(),
+                thread_source: None,
+                agent_path: None,
+                agent_nickname: None,
+                agent_role: None,
+                model_provider: None,
+                base_instructions: None,
+                dynamic_tools: None,
+                memory_mode: None,
+                multi_agent_version: None,
+            },
+            git: None,
+        };
 
-            let lines = [
-                RolloutLine {
-                    timestamp: "2026-01-27T12:00:00Z".to_string(),
-                    item: RolloutItem::SessionMeta(session_meta_line),
-                },
-                RolloutLine {
-                    timestamp: "2026-01-27T12:00:01Z".to_string(),
-                    item: RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
-                        client_id: None,
-                        message: "hello from backfill".to_string(),
-                        images: None,
-                        local_images: Vec::new(),
-                        text_elements: Vec::new(),
-                        ..Default::default()
-                    })),
-                },
-            ];
+        let lines = [
+            RolloutLine {
+                timestamp: "2026-01-27T12:00:00Z".to_string(),
+                item: RolloutItem::SessionMeta(session_meta_line),
+            },
+            RolloutLine {
+                timestamp: "2026-01-27T12:00:01Z".to_string(),
+                item: RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
+                    client_id: None,
+                    message: "hello from backfill".to_string(),
+                    images: None,
+                    local_images: Vec::new(),
+                    text_elements: Vec::new(),
+                    ..Default::default()
+                })),
+            },
+        ];
 
         let jsonl = lines
             .iter()

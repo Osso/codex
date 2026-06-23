@@ -17,6 +17,7 @@ use tokio::time::timeout;
 use ts_rs::TS;
 
 use crate::GitSha;
+use crate::operations::configure_noninteractive_git_env;
 
 /// Return `true` if the project folder specified by the `Config` is inside a
 /// Git repository.
@@ -436,6 +437,7 @@ async fn run_git_command_with_timeout_from(
     fsmonitor: crate::FsmonitorOverride,
 ) -> Option<std::process::Output> {
     let mut command = Command::new(git);
+    configure_noninteractive_git_env(command.as_std_mut());
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
         // Keep internal Git commands independent of repository-selected hooks

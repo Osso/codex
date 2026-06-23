@@ -55,6 +55,30 @@ const BACKTRACK_PICKER_MAX_ROWS: usize = 14;
 pub(crate) const SIDE_EDIT_PREVIOUS_UNAVAILABLE_MESSAGE: &str =
     "Editing previous prompts is unavailable in side conversations.";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreviewOverlayRoute {
+    Dismiss,
+    StepBackward,
+    StepForward,
+    Confirm,
+    Forward,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdleOverlayRoute {
+    Dismiss,
+    BeginPreview,
+    Forward,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BacktrackEscAction {
+    Ignore,
+    Prime,
+    OpenPicker,
+    StepOverlay,
+}
+
 /// Aggregates all backtrack-related state used by the App.
 #[derive(Default)]
 pub(crate) struct BacktrackState {
@@ -79,7 +103,7 @@ pub(crate) struct BacktrackState {
 }
 
 /// A user-visible backtrack choice that can be confirmed into a rollback request.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BacktrackSelection {
     /// The selected user message, counted from the most recent session start.
     ///
@@ -132,31 +156,17 @@ impl App {
         tui: &mut tui::Tui,
         event: TuiEvent,
     ) -> Result<bool> {
-        match event {
-            TuiEvent::Key(KeyEvent {
-                code: KeyCode::Esc,
-                kind: KeyEventKind::Press | KeyEventKind::Repeat,
-                ..
-            }) => self.dismiss_transcript_overlay(tui),
-            TuiEvent::Key(KeyEvent {
-                code: KeyCode::Up,
-                kind: KeyEventKind::Press | KeyEventKind::Repeat,
-                ..
-            }) => self.step_backtrack_overlay_selection(tui, event),
-            TuiEvent::Key(KeyEvent {
-                code: KeyCode::Down,
-                kind: KeyEventKind::Press | KeyEventKind::Repeat,
-                ..
-            }) => self.step_backtrack_overlay_selection_forward(tui, event),
-            TuiEvent::Key(KeyEvent {
-                code: KeyCode::Enter,
-                kind: KeyEventKind::Press,
-                ..
-            }) => {
+        match preview_overlay_route(&event) {
+            PreviewOverlayRoute::Dismiss => self.dismiss_transcript_overlay(tui),
+            PreviewOverlayRoute::StepBackward => self.step_backtrack_overlay_selection(tui, event),
+            PreviewOverlayRoute::StepForward => {
+                self.step_backtrack_overlay_selection_forward(tui, event)
+            }
+            PreviewOverlayRoute::Confirm => {
                 self.overlay_confirm_backtrack(tui);
                 Ok(true)
             }
-            _ => {
+            PreviewOverlayRoute::Forward => {
                 self.overlay_forward_event(tui, event)?;
                 Ok(true)
             }
@@ -168,21 +178,13 @@ impl App {
         tui: &mut tui::Tui,
         event: TuiEvent,
     ) -> Result<bool> {
-        match event {
-            TuiEvent::Key(KeyEvent {
-                code: KeyCode::Esc,
-                kind: KeyEventKind::Press | KeyEventKind::Repeat,
-                ..
-            }) => self.dismiss_transcript_overlay(tui),
-            TuiEvent::Key(KeyEvent {
-                code: KeyCode::Up,
-                kind: KeyEventKind::Press | KeyEventKind::Repeat,
-                ..
-            }) => {
+        match idle_overlay_route(&event) {
+            IdleOverlayRoute::Dismiss => self.dismiss_transcript_overlay(tui),
+            IdleOverlayRoute::BeginPreview => {
                 self.begin_overlay_backtrack_preview(tui);
                 Ok(true)
             }
-            _ => {
+            IdleOverlayRoute::Forward => {
                 self.overlay_forward_event(tui, event)?;
                 Ok(true)
             }
@@ -215,17 +217,28 @@ impl App {
 
     /// Handle global Esc presses for backtracking when no overlay is present.
     pub(crate) fn handle_backtrack_esc_key(&mut self, tui: &mut tui::Tui) {
-        if !self.chat_widget.composer_is_empty() {
-            return;
+        match self.backtrack_esc_action() {
+            BacktrackEscAction::Ignore => {}
+            BacktrackEscAction::Prime => self.prime_backtrack(),
+            BacktrackEscAction::OpenPicker => self.open_backtrack_preview(tui),
+            BacktrackEscAction::StepOverlay => self.step_backtrack_and_highlight(tui),
         }
+    }
 
-        if !self.backtrack.primed {
-            self.prime_backtrack();
-        } else if self.overlay.is_none() {
-            self.open_backtrack_preview(tui);
-        } else if self.backtrack.overlay_preview_active {
-            self.step_backtrack_and_highlight(tui);
+    pub(crate) fn backtrack_esc_action(&self) -> BacktrackEscAction {
+        if !self.chat_widget.composer_is_empty() {
+            return BacktrackEscAction::Ignore;
         }
+        if !self.backtrack.primed {
+            return BacktrackEscAction::Prime;
+        }
+        if self.overlay.is_none() {
+            return BacktrackEscAction::OpenPicker;
+        }
+        if self.backtrack.overlay_preview_active {
+            return BacktrackEscAction::StepOverlay;
+        }
+        BacktrackEscAction::Ignore
     }
 
     /// Stage a backtrack and request thread history from the agent.
@@ -365,23 +378,8 @@ impl App {
         }
 
         self.chat_widget.clear_esc_backtrack_hint();
-        let items = backtrack_picker_items(&self.transcript_cells);
-        let initial_selected_idx = items.len().checked_sub(1);
-        self.chat_widget.show_selection_view(SelectionViewParams {
-            view_id: Some("backtrack-picker"),
-            title: Some("Edit Previous Prompt".to_string()),
-            subtitle: Some("Select a prompt to restore into the composer.".to_string()),
-            items,
-            row_display: SelectionRowDisplay::SingleLine,
-            max_rows: BACKTRACK_PICKER_MAX_ROWS,
-            is_searchable: true,
-            search_placeholder: Some("Search prompts".to_string()),
-            initial_selected_idx,
-            on_cancel: Some(Box::new(|tx: &AppEventSender| {
-                tx.send(AppEvent::CancelBacktrackSelection);
-            })),
-            ..Default::default()
-        });
+        self.chat_widget
+            .show_selection_view(backtrack_picker_params(&self.transcript_cells));
         tui.frame_requester().schedule_frame();
     }
 
@@ -567,6 +565,10 @@ impl App {
         self.chat_widget.clear_esc_backtrack_hint();
     }
 
+    pub(crate) fn cancel_backtrack_selection(&mut self) {
+        self.reset_backtrack_state();
+    }
+
     pub(crate) fn apply_backtrack_selection(
         &mut self,
         tui: &mut tui::Tui,
@@ -689,6 +691,70 @@ impl App {
     }
 }
 
+fn preview_overlay_route(event: &TuiEvent) -> PreviewOverlayRoute {
+    match event {
+        TuiEvent::Key(KeyEvent {
+            code: KeyCode::Esc,
+            kind: KeyEventKind::Press | KeyEventKind::Repeat,
+            ..
+        }) => PreviewOverlayRoute::Dismiss,
+        TuiEvent::Key(KeyEvent {
+            code: KeyCode::Up,
+            kind: KeyEventKind::Press | KeyEventKind::Repeat,
+            ..
+        }) => PreviewOverlayRoute::StepBackward,
+        TuiEvent::Key(KeyEvent {
+            code: KeyCode::Down,
+            kind: KeyEventKind::Press | KeyEventKind::Repeat,
+            ..
+        }) => PreviewOverlayRoute::StepForward,
+        TuiEvent::Key(KeyEvent {
+            code: KeyCode::Enter,
+            kind: KeyEventKind::Press,
+            ..
+        }) => PreviewOverlayRoute::Confirm,
+        _ => PreviewOverlayRoute::Forward,
+    }
+}
+
+fn idle_overlay_route(event: &TuiEvent) -> IdleOverlayRoute {
+    match event {
+        TuiEvent::Key(KeyEvent {
+            code: KeyCode::Esc,
+            kind: KeyEventKind::Press | KeyEventKind::Repeat,
+            ..
+        }) => IdleOverlayRoute::Dismiss,
+        TuiEvent::Key(KeyEvent {
+            code: KeyCode::Up,
+            kind: KeyEventKind::Press | KeyEventKind::Repeat,
+            ..
+        }) => IdleOverlayRoute::BeginPreview,
+        _ => IdleOverlayRoute::Forward,
+    }
+}
+
+fn backtrack_picker_params(
+    cells: &[Arc<dyn crate::history_cell::HistoryCell>],
+) -> SelectionViewParams {
+    let items = backtrack_picker_items(cells);
+    let initial_selected_idx = items.len().checked_sub(1);
+    SelectionViewParams {
+        view_id: Some("backtrack-picker"),
+        title: Some("Edit Previous Prompt".to_string()),
+        subtitle: Some("Select a prompt to restore into the composer.".to_string()),
+        items,
+        row_display: SelectionRowDisplay::SingleLine,
+        max_rows: BACKTRACK_PICKER_MAX_ROWS,
+        is_searchable: true,
+        search_placeholder: Some("Search prompts".to_string()),
+        initial_selected_idx,
+        on_cancel: Some(Box::new(|tx: &AppEventSender| {
+            tx.send(AppEvent::CancelBacktrackSelection);
+        })),
+        ..Default::default()
+    }
+}
+
 fn trim_transcript_cells_to_nth_user(
     transcript_cells: &mut Vec<Arc<dyn crate::history_cell::HistoryCell>>,
     nth_user_message: usize,
@@ -798,9 +864,23 @@ mod tests {
     use super::*;
     use crate::history_cell::AgentMessageCell;
     use crate::history_cell::HistoryCell;
+    use crossterm::event::KeyModifiers;
     use pretty_assertions::assert_eq;
     use ratatui::prelude::Line;
     use std::sync::Arc;
+
+    fn key(code: KeyCode) -> TuiEvent {
+        TuiEvent::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn user_cell(message: &str) -> Arc<dyn HistoryCell> {
+        Arc::new(UserHistoryCell {
+            message: message.to_string(),
+            text_elements: Vec::new(),
+            local_image_paths: Vec::new(),
+            remote_image_urls: Vec::new(),
+        }) as Arc<dyn HistoryCell>
+    }
 
     fn render_lines(lines: &[Line<'static>]) -> Vec<String> {
         lines
@@ -812,6 +892,91 @@ mod tests {
                     .collect::<String>()
             })
             .collect()
+    }
+
+    #[test]
+    fn preview_overlay_routes_up_down_esc_and_enter() {
+        assert_eq!(
+            preview_overlay_route(&key(KeyCode::Esc)),
+            PreviewOverlayRoute::Dismiss
+        );
+        assert_eq!(
+            preview_overlay_route(&key(KeyCode::Up)),
+            PreviewOverlayRoute::StepBackward
+        );
+        assert_eq!(
+            preview_overlay_route(&key(KeyCode::Down)),
+            PreviewOverlayRoute::StepForward
+        );
+        assert_eq!(
+            preview_overlay_route(&key(KeyCode::Enter)),
+            PreviewOverlayRoute::Confirm
+        );
+        assert_eq!(
+            preview_overlay_route(&key(KeyCode::Char('q'))),
+            PreviewOverlayRoute::Forward
+        );
+    }
+
+    #[test]
+    fn idle_overlay_routes_esc_and_up_only() {
+        assert_eq!(
+            idle_overlay_route(&key(KeyCode::Esc)),
+            IdleOverlayRoute::Dismiss
+        );
+        assert_eq!(
+            idle_overlay_route(&key(KeyCode::Up)),
+            IdleOverlayRoute::BeginPreview
+        );
+        assert_eq!(
+            idle_overlay_route(&key(KeyCode::Down)),
+            IdleOverlayRoute::Forward
+        );
+        assert_eq!(
+            idle_overlay_route(&key(KeyCode::Char('q'))),
+            IdleOverlayRoute::Forward
+        );
+    }
+
+    #[test]
+    fn backtrack_picker_params_open_compact_searchable_newest_first_picker() {
+        let cells = vec![
+            user_cell("oldest"),
+            user_cell("middle"),
+            user_cell("newest"),
+        ];
+
+        let params = backtrack_picker_params(&cells);
+
+        assert_eq!(params.view_id, Some("backtrack-picker"));
+        assert_eq!(params.row_display, SelectionRowDisplay::SingleLine);
+        assert_eq!(params.max_rows, BACKTRACK_PICKER_MAX_ROWS);
+        assert!(params.is_searchable);
+        assert_eq!(params.search_placeholder.as_deref(), Some("Search prompts"));
+        assert_eq!(params.initial_selected_idx, Some(2));
+        assert_eq!(
+            params
+                .items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["oldest", "middle", "newest"]
+        );
+    }
+
+    #[test]
+    fn backtrack_picker_cancel_sends_cancel_backtrack_selection() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app_event_tx = AppEventSender::new(tx);
+        let params = backtrack_picker_params(&[user_cell("prompt")]);
+        let on_cancel = params.on_cancel.expect("backtrack picker cancel callback");
+
+        on_cancel(&app_event_tx);
+
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(AppEvent::CancelBacktrackSelection)
+        ));
     }
 
     #[test]

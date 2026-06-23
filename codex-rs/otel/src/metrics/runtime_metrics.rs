@@ -214,3 +214,7 @@ fn f64_to_u64(value: f64) -> u64 {
     let clamped = value.min(u64::MAX as f64);
     clamped.round() as u64
 }
+
+#[cfg(test)]
+#[path = "runtime_metrics_tests.rs"]
+mod tests;

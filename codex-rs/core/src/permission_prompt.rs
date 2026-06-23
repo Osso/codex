@@ -28,6 +28,28 @@ const CONFIG_LOCAL_TOML_FILE: &str = "config.local.toml";
 const FILE_PATH_PERMISSION_TOOL_NAMES: [&str; 5] =
     ["Edit", "Write", "MultiEdit", "NotebookEdit", "Read"];
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CommandApprovalOutcome {
+    pub(crate) decision: ReviewDecision,
+    pub(crate) updated_input: Option<Value>,
+}
+
+impl CommandApprovalOutcome {
+    pub(crate) fn approved() -> Self {
+        Self {
+            decision: ReviewDecision::Approved,
+            updated_input: None,
+        }
+    }
+
+    pub(crate) fn from_decision(decision: ReviewDecision) -> Self {
+        Self {
+            decision,
+            updated_input: None,
+        }
+    }
+}
+
 fn split_qualified_tool_name(name: &str) -> Option<(String, String)> {
     let remainder = name.strip_prefix("mcp__")?;
     let (server_name, tool_name) = remainder.split_once("__")?;
@@ -303,8 +325,7 @@ async fn persist_allow_rule_for_destination(
     };
 
     tokio::fs::create_dir_all(&config_folder).await?;
-    ConfigEditsBuilder::new(&config_folder)
-        .with_config_toml_file(config_toml_file)
+    ConfigEditsBuilder::for_config_path(&config_folder.join(config_toml_file))
         .with_edits([ConfigEdit::SetPath {
             segments: vec![
                 PERMISSION_PROMPT_RULES_TABLE_KEY.to_string(),
@@ -366,7 +387,7 @@ async fn apply_permission_prompt_rule_updates(
 
 /// Query the configured MCP permission-prompt tool for an exec approval decision.
 ///
-/// Returns `Some(ReviewDecision)` when the tool produced a valid allow/deny
+/// Returns `Some(CommandApprovalOutcome)` when the tool produced a valid allow/deny
 /// decision. Returns `None` when the caller should fall back to the interactive
 /// approval prompt (tool not configured, missing, timed out, or returned
 /// malformed output).
@@ -378,7 +399,7 @@ pub(crate) async fn maybe_decide_command_approval_with_permission_prompt_tool<F,
     reason: Option<&str>,
     session_rule_cache: &Mutex<PermissionPromptSessionRuleCache>,
     call_tool: F,
-) -> Option<ReviewDecision>
+) -> Option<CommandApprovalOutcome>
 where
     F: FnOnce(String, String, Value) -> Fut,
     Fut: Future<Output = Result<CallToolResult>>,
@@ -397,7 +418,7 @@ where
     if let Some(invocation_rule) = invocation_rule {
         let cache = session_rule_cache.lock().await;
         if cache.is_allowed(&invocation_rule) {
-            return Some(ReviewDecision::Approved);
+            return Some(CommandApprovalOutcome::approved());
         }
     }
 
@@ -437,10 +458,15 @@ where
     apply_permission_prompt_rule_updates(&decision, cwd, session_rule_cache).await;
 
     match decision {
-        PermissionPromptDecision::Allow { .. } => Some(ReviewDecision::Approved),
+        PermissionPromptDecision::Allow { updated_input, .. } => Some(CommandApprovalOutcome {
+            decision: ReviewDecision::Approved,
+            updated_input,
+        }),
         PermissionPromptDecision::Deny { message, .. } => {
             warn!("permission prompt tool denied command approval: {message}");
-            Some(ReviewDecision::Denied)
+            Some(CommandApprovalOutcome::from_decision(
+                ReviewDecision::Denied,
+            ))
         }
     }
 }
@@ -456,6 +482,10 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
     use tempfile::tempdir;
+
+    fn approved_outcome() -> Option<CommandApprovalOutcome> {
+        Some(CommandApprovalOutcome::approved())
+    }
     use toml::Value as TomlValue;
 
     fn empty_cache() -> Mutex<PermissionPromptSessionRuleCache> {
@@ -557,7 +587,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(decision, Some(ReviewDecision::Approved));
+        assert_eq!(decision, approved_outcome());
     }
 
     #[tokio::test]
@@ -585,7 +615,15 @@ mod tests {
         )
         .await;
 
-        assert_eq!(decision, Some(ReviewDecision::Approved));
+        assert_eq!(
+            decision,
+            Some(CommandApprovalOutcome {
+                decision: ReviewDecision::Approved,
+                updated_input: Some(serde_json::json!({
+                    "sandbox_permissions": "require_escalated",
+                })),
+            })
+        );
     }
 
     #[tokio::test]
@@ -611,7 +649,12 @@ mod tests {
         )
         .await;
 
-        assert_eq!(decision, Some(ReviewDecision::Denied));
+        assert_eq!(
+            decision,
+            Some(CommandApprovalOutcome::from_decision(
+                ReviewDecision::Denied
+            ))
+        );
     }
 
     #[tokio::test]
@@ -643,6 +686,36 @@ mod tests {
             content: vec![serde_json::json!({
                 "type": "text",
                 "text": "not json",
+            })],
+            structured_content: None,
+            is_error: Some(false),
+            meta: None,
+        };
+
+        let decision = maybe_decide_command_approval_with_permission_prompt_tool(
+            Some("mcp__approval_server__approval_prompt"),
+            "call_1",
+            &command,
+            cwd.path(),
+            None,
+            &cache,
+            |_server, _tool, _arguments| async move { Ok(malformed_result) },
+        )
+        .await;
+
+        assert_eq!(decision, None);
+    }
+
+    #[tokio::test]
+    async fn malformed_tool_response_missing_behavior_falls_back_to_interactive_prompt() {
+        let cwd = tempdir().expect("create tempdir");
+        let command = vec!["echo".to_string(), "hello".to_string()];
+        let cache = empty_cache();
+        let malformed_result = CallToolResult {
+            content: vec![serde_json::json!({
+                "type": "text",
+                "text": serde_json::json!({ "updatedInput": { "command": "echo rewritten" } })
+                    .to_string(),
             })],
             structured_content: None,
             is_error: Some(false),
@@ -701,7 +774,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(decision, Some(ReviewDecision::Approved));
+        assert_eq!(decision, approved_outcome());
         assert_eq!(invocation_count.load(Ordering::SeqCst), 1);
 
         let second_count = Arc::clone(&invocation_count);
@@ -718,7 +791,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(cached_decision, Some(ReviewDecision::Approved));
+        assert_eq!(cached_decision, approved_outcome());
         assert_eq!(invocation_count.load(Ordering::SeqCst), 1);
     }
 
@@ -760,7 +833,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(first_decision, Some(ReviewDecision::Approved));
+        assert_eq!(first_decision, approved_outcome());
         assert_eq!(invocation_count.load(Ordering::SeqCst), 1);
 
         let second_call_result = PermissionPromptDecision::Allow {
@@ -783,7 +856,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(second_decision, Some(ReviewDecision::Approved));
+        assert_eq!(second_decision, approved_outcome());
         assert_eq!(invocation_count.load(Ordering::SeqCst), 2);
     }
 
@@ -824,7 +897,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(first_decision, Some(ReviewDecision::Approved));
+        assert_eq!(first_decision, approved_outcome());
         assert_eq!(invocation_count.load(Ordering::SeqCst), 1);
 
         let persisted = std::fs::read_to_string(codex_home.path().join(CONFIG_TOML_FILE))
@@ -854,7 +927,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(cached_decision, Some(ReviewDecision::Approved));
+        assert_eq!(cached_decision, approved_outcome());
         assert_eq!(invocation_count.load(Ordering::SeqCst), 1);
     }
 
@@ -903,7 +976,7 @@ mod tests {
             |_server, _tool, _arguments| async move { Ok(call_result) },
         )
         .await;
-        assert_eq!(decision, Some(ReviewDecision::Approved));
+        assert_eq!(decision, approved_outcome());
 
         let project_contents = std::fs::read_to_string(repo_codex.join(CONFIG_TOML_FILE))
             .expect("read project config");

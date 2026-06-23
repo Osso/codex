@@ -36,6 +36,11 @@ async fn handle_interrupt_agent(
     } = invocation;
     let arguments = function_arguments(payload)?;
     let args: InterruptAgentArgs = parse_arguments(&arguments)?;
+    if codex_protocol::ThreadId::from_string(&args.target).is_ok() {
+        return Err(FunctionCallError::RespondToModel(
+            "interrupt_agent requires a task-name target, not a raw agent_id".to_string(),
+        ));
+    }
     let agent_id = resolve_agent_target(&session, &turn, &args.target).await?;
     let receiver_agent = session
         .services

@@ -6,13 +6,14 @@ Existing hook binaries wired to pre-tool-use and post-tool-use events expect the
 
 ### Detection and translation
 
-- [ ] When a `PreToolUse` event carries `tool_name = "apply_patch"` and the patch touches exactly one file, the hook receives a synthesized `{ file_path, content }` input matching the Claude `Write` tool shape (`command_input_translates_single_file_apply_patch_for_claude_write_hooks` in `codex-rs/hooks/src/events/pre_tool_use.rs`).
-- [ ] When a `PostToolUse` event carries `tool_name = "apply_patch"` and the patch touches exactly one file, the same translation applies (translation path confirmed in `codex-rs/hooks/src/events/post_tool_use.rs` lines 147, 342, 350; no dedicated async test found for post-tool-use translation).
-- [ ] Multi-file `apply_patch` inputs are intentionally not translated; hooks receive the raw `apply_patch` input unchanged.
+- [x] When a `PreToolUse` event carries `tool_name = "apply_patch"` and a single-file update patch produces file content, the hook receives a synthesized `{ file_path, content }` input matching the Claude `Write` tool shape; the shared translator also covers single-file add patches (`command_input_translates_single_file_apply_patch_for_claude_write_hooks`, `single_file_apply_patch_add_is_translated_to_write_input`).
+- [x] When a `PostToolUse` event carries `tool_name = "apply_patch"` and a single-file update patch produces file content, the same translation applies (`command_input_translates_single_file_apply_patch_for_claude_write_hooks` in `codex-rs/hooks/src/events/post_tool_use.rs`).
+- [x] Single-file delete patches are intentionally not translated because there is no Claude `Write` payload with replacement content (`single_file_apply_patch_delete_is_not_translated` in `codex-rs/hooks/src/events/common.rs`).
+- [x] Multi-file `apply_patch` inputs are intentionally not translated by the shared translator; hooks receive the raw `apply_patch` input unchanged (`multi_file_apply_patch_input_is_not_translated` in `codex-rs/hooks/src/events/common.rs`).
 
 ### Matcher inputs
 
-- [ ] The translated event still carries the canonical `tool_name` (`"apply_patch"`) so matchers that filter by tool name continue to work correctly.
+- [x] Matcher input construction keeps the canonical `tool_name` (`"apply_patch"`) before the command input is translated to the Claude `Write` payload shape (`matcher_inputs_keep_canonical_tool_name_first` in `codex-rs/hooks/src/events/common.rs`).
 
 ## How it works
 
@@ -28,6 +29,12 @@ Existing hook binaries wired to pre-tool-use and post-tool-use events expect the
 ## Tests asserting this spec
 
 - `codex-rs/hooks/src/events/pre_tool_use.rs` — `command_input_translates_single_file_apply_patch_for_claude_write_hooks`
+- `codex-rs/hooks/src/events/post_tool_use.rs` — `command_input_translates_single_file_apply_patch_for_claude_write_hooks`
+- `codex-rs/hooks/src/events/common.rs` — `single_file_apply_patch_add_is_translated_to_write_input`, `single_file_apply_patch_delete_is_not_translated`, `multi_file_apply_patch_input_is_not_translated`, `matcher_inputs_keep_canonical_tool_name_first`
+
+## Validated with
+
+- `just test -p codex-hooks command_input_translates_single_file_apply_patch_for_claude_write_hooks single_file_apply_patch_add_is_translated_to_write_input single_file_apply_patch_delete_is_not_translated multi_file_apply_patch_input_is_not_translated matcher_inputs_keep_canonical_tool_name_first`
 
 ## Known gaps (current cycle)
 

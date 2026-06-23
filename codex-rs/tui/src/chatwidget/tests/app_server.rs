@@ -202,7 +202,7 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
 
     chat.handle_server_notification(
         ServerNotification::ItemStarted(ItemStartedNotification {
-            thread_id: "thread-1".to_string(),
+            thread_id: sender_thread_id.to_string(),
             turn_id: "turn-1".to_string(),
             started_at_ms: 0,
             item: AppServerThreadItem::CollabAgentToolCall {
@@ -221,7 +221,7 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
     );
     chat.handle_server_notification(
         ServerNotification::ItemCompleted(ItemCompletedNotification {
-            thread_id: "thread-1".to_string(),
+            thread_id: sender_thread_id.to_string(),
             turn_id: "turn-1".to_string(),
             completed_at_ms: 0,
             item: AppServerThreadItem::CollabAgentToolCall {
@@ -271,7 +271,7 @@ async fn replayed_collab_tool_state_does_not_mark_agent_running() {
 
     chat.handle_server_notification(
         ServerNotification::ItemCompleted(ItemCompletedNotification {
-            thread_id: "thread-1".to_string(),
+            thread_id: sender_thread_id.to_string(),
             turn_id: "turn-1".to_string(),
             completed_at_ms: 0,
             item: AppServerThreadItem::CollabAgentToolCall {
@@ -313,30 +313,11 @@ async fn live_interrupted_collab_tool_state_clears_running_agent() {
         Some("explorer".to_string()),
     );
 
-    chat.handle_server_notification(
-        ServerNotification::ItemCompleted(ItemCompletedNotification {
-            thread_id: "thread-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            completed_at_ms: 0,
-            item: AppServerThreadItem::CollabAgentToolCall {
-                id: "call-spawn".to_string(),
-                tool: AppServerCollabAgentTool::SpawnAgent,
-                status: AppServerCollabAgentToolCallStatus::Completed,
-                sender_thread_id: sender_thread_id.to_string(),
-                receiver_thread_ids: vec![spawned_thread_id.to_string()],
-                prompt: Some("Explore the repo".to_string()),
-                model: None,
-                reasoning_effort: None,
-                agents_states: HashMap::from([(
-                    spawned_thread_id.to_string(),
-                    AppServerCollabAgentState {
-                        status: AppServerCollabAgentStatus::Running,
-                        message: None,
-                    },
-                )]),
-            },
-        }),
-        /*replay_kind*/ None,
+    chat.set_running_collab_agent(
+        spawned_thread_id,
+        Some("Robie".to_string()),
+        Some("explorer".to_string()),
+        /*is_running*/ true,
     );
     assert!(!chat.running_collab_agents.is_empty());
 

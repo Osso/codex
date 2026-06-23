@@ -154,6 +154,23 @@ mod tests {
     }
 
     #[test]
+    fn creates_sibling_worktree_from_origin_master_even_when_local_head_diverged() {
+        let fixture = git_repo_with_origin_master();
+        std::fs::write(fixture.repo.join("README.md"), "local diverged\n").expect("rewrite readme");
+        git(&fixture.repo, ["commit", "-am", "local diverged"]);
+        let local_head = git_stdout(&fixture.repo, ["rev-parse", "HEAD"]);
+
+        let worktree_path =
+            create_or_reuse_codex_worktree(&fixture.repo, "feature-a").expect("create worktree");
+
+        assert_eq!(
+            git_stdout(&worktree_path, ["rev-parse", "HEAD"]),
+            fixture.head
+        );
+        assert_ne!(fixture.head, local_head);
+    }
+
+    #[test]
     fn reuses_existing_worktree_directory() {
         let fixture = git_repo_with_origin_master();
         let worktree_path =

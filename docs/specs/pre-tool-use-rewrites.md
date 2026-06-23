@@ -6,30 +6,30 @@ PreToolUse command rewrites let external hooks transparently substitute a differ
 
 ### Permission decisions and rewrites
 
-- [ ] `permissionDecision: allow` approves the current tool invocation.
-- [ ] `permissionDecision: allow` paired with `updatedInput` also rewrites the invocation before dispatch.
-- [ ] `permissionDecision: ask` is accepted as "continue, but do not approve"; the normal Codex permission flow still runs.
-- [ ] `permissionDecision: ask` paired with `updatedInput` rewrites the invocation before that permission flow.
-- [ ] A rewrite is dropped when the same hook also blocks; block wins.
-- [ ] The hook that finishes last (by completion order) wins when multiple hooks each supply an `updatedInput`; hooks still see the original input.
-- [ ] `permissionDecision: allow` without `updatedInput` grants approval and leaves the invocation unchanged.
+- [x] `permissionDecision: allow` approves the current tool invocation (`permission_decision_allow_without_updated_input_grants_approval`).
+- [x] `permissionDecision: allow` paired with `updatedInput` also rewrites the invocation before dispatch (`permission_decision_allow_can_update_input`, `pre_tool_use_rewrites_shell_command_before_execution`, `pre_tool_use_rewrites_exec_command_before_execution`).
+- [x] `permissionDecision: ask` is accepted as "continue, but do not approve"; the normal Codex permission flow still runs (`permission_decision_ask_continues_with_approval_required`).
+- [x] `permissionDecision: ask` paired with `updatedInput` is parsed as a rewrite plus approval-required outcome (`permission_decision_ask_can_update_input_with_approval_required`, `pre_tool_use_ask_forces_exec_approval_prompt`).
+- [x] A rewrite is dropped when the same hook also blocks (`permission_decision_deny_drops_updated_input`); block wins
+  (`permission_decision_deny_drops_updated_input`).
+- [x] The hook that finishes last (by completion order) wins when multiple hooks each supply an `updatedInput`; hooks still see the original input (`last_completed_updated_input_wins`, `pre_tool_use_multiple_rewrite_hooks_each_receive_original_input`).
 
 ### Shell payload shapes
 
-- [ ] `ShellHandler` (`Vec<String>` argv) splits the rewritten command string via `shlex::split` and replaces the argv vector.
-- [ ] `ShellCommandHandler` (single `String`) copies the rewritten value verbatim.
+- [x] `ExecCommandHandler` rewrites the `exec_command` `cmd` string from the hook's `command` value (`exec_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields`, `pre_tool_use_rewrites_exec_command_before_execution`).
+- [x] `ShellCommandHandler` rewrites the `shell_command` `command` string from the hook's `command` value (`shell_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields`, `pre_tool_use_rewrites_shell_command_before_execution`).
 
 ### Error handling
 
-- [ ] A rewrite that cannot be applied (missing `command` field, `shlex::split` failure, unsupported payload variant) surfaces as `"PreToolUse hook rewrite failed: <reason>"` — block-style, not silent.
+- [x] A rewrite that cannot be applied because the hook omitted the expected `command` field surfaces as `"PreToolUse hook rewrite failed: <reason>"` — block-style, not silent (`pre_tool_use_invalid_updated_input_blocks_command_with_rewrite_error`).
 
 ### Approval bypass
 
-- [ ] When a hook grants approval (`permissionDecision: allow`), the command approval prompt is skipped for that invocation without creating a persistent exec-policy rule.
+- [x] When a hook grants approval (`permissionDecision: allow`), the command approval prompt is skipped for that invocation without creating a persistent exec-policy rule (`pre_tool_use_approval_skips_exec_approval_prompt`).
 
 ### Protocol compatibility
 
-- [ ] Rewrites mutate the invocation's parsed `serde_json::Value` directly rather than re-serializing typed params, preserving any unknown fields the model emitted.
+- [x] Rewrites mutate the invocation's parsed `serde_json::Value` directly rather than re-serializing typed params, preserving any unknown fields the model emitted (`exec_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields`, `shell_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields`).
 
 ## How it works
 
@@ -48,10 +48,18 @@ PreToolUse command rewrites let external hooks transparently substitute a differ
 
 ## Tests asserting this spec
 
-- `codex-rs/hooks/src/engine/output_parser.rs` — `tests::pre_tool_use_accepts_claude_allow_with_updated_input`
-- `codex-rs/hooks/src/events/pre_tool_use.rs` — `tests::permission_decision_allow_can_update_input`, `tests::last_completed_updated_input_wins`, `tests::permission_decision_allow_without_updated_input_grants_approval`, `tests::permission_decision_ask_continues_with_approval_required`, `tests::permission_decision_ask_can_update_input_with_approval_required`, `tests::permission_decision_deny_blocks_processing`
+- `codex-rs/hooks/src/events/pre_tool_use.rs` — `tests::permission_decision_allow_can_update_input`, `tests::permission_decision_ask_can_update_input_with_approval_required`
+- `codex-rs/hooks/src/events/pre_tool_use.rs` — `tests::permission_decision_allow_can_update_input`, `tests::last_completed_updated_input_wins`, `tests::permission_decision_allow_without_updated_input_grants_approval`, `tests::permission_decision_ask_continues_with_approval_required`, `tests::permission_decision_ask_can_update_input_with_approval_required`, `tests::permission_decision_deny_blocks_processing`, `tests::permission_decision_deny_drops_updated_input`
+- `codex-rs/core/src/tools/sandboxing_tests.rs` — `tests::pre_tool_use_approval_skips_exec_approval_prompt`, `tests::pre_tool_use_ask_forces_exec_approval_prompt`
+- `codex-rs/core/src/tools/handlers/unified_exec_tests.rs` — `tests::exec_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields`
+- `codex-rs/core/src/tools/handlers/shell_tests.rs` — `tests::shell_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields`
+- `codex-rs/core/tests/suite/hooks.rs` — `suite::hooks::pre_tool_use_rewrites_shell_command_before_execution`, `suite::hooks::pre_tool_use_rewrites_exec_command_before_execution`, `suite::hooks::pre_tool_use_multiple_rewrite_hooks_each_receive_original_input`, `suite::hooks::pre_tool_use_invalid_updated_input_blocks_command_with_rewrite_error`
 
-Run: `cargo test -p codex-hooks output_parser` and `cargo test -p codex-hooks pre_tool_use`.
+## Validated with
+
+- `just test -p codex-hooks pre_tool_use`
+- `just test -p codex-core exec_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields shell_command_updated_hook_input_rewrites_command_and_preserves_unknown_fields`
+- `just test -p codex-core pre_tool_use_rewrites_shell_command_before_execution pre_tool_use_rewrites_exec_command_before_execution pre_tool_use_multiple_rewrite_hooks_each_receive_original_input pre_tool_use_invalid_updated_input_blocks_command_with_rewrite_error`
 
 ## Known gaps (current cycle)
 

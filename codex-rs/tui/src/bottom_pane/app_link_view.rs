@@ -378,7 +378,9 @@ impl AppLinkView {
     }
 
     fn refresh_connectors_and_close(&mut self) {
-        self.app_event_tx.send(AppEvent::RefreshConnectors { force_refetch: true });
+        self.app_event_tx.send(AppEvent::RefreshConnectors {
+            force_refetch: true,
+        });
         if self.is_tool_suggestion() {
             self.resolve_elicitation(McpServerElicitationAction::Accept);
         }
@@ -1194,7 +1196,7 @@ mod tests {
     }
 
     #[test]
-    fn generic_url_elicitation_resolves_without_connector_refresh() {
+    fn generic_url_elicitation_refreshes_connectors_before_resolving() {
         let (tx_raw, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
         let target = generic_url_target();
@@ -1224,6 +1226,13 @@ mod tests {
         assert_eq!(view.screen, AppLinkScreen::InstallConfirmation);
 
         view.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        match rx.try_recv() {
+            Ok(AppEvent::RefreshConnectors { force_refetch }) => {
+                assert_eq!(force_refetch, true);
+            }
+            Ok(other) => panic!("unexpected app event: {other:?}"),
+            Err(err) => panic!("missing app event: {err}"),
+        }
         match rx.try_recv() {
             Ok(AppEvent::SubmitThreadOp { thread_id, op }) => {
                 assert_eq!(thread_id, target.thread_id);

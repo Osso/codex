@@ -32,8 +32,10 @@ use serde_json::json;
 
 use crate::session::tests::make_session_and_context;
 use crate::session::turn_context::TurnContext;
+use crate::tools::context::ToolPayload;
 use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
+use crate::tools::router::ToolCall;
 use crate::tools::router::ToolRouter;
 use crate::tools::router::ToolRouterParams;
 use crate::tools::router::ToolSuggestCandidates;
@@ -54,6 +56,7 @@ struct ToolPlanProbe {
     namespace_functions: BTreeMap<String, Vec<String>>,
     registered_names: Vec<String>,
     exposures: BTreeMap<String, ToolExposure>,
+    parallel_support: BTreeMap<String, bool>,
 }
 
 impl ToolPlanProbe {
@@ -63,39 +66,14 @@ impl ToolPlanProbe {
             .iter()
             .map(|spec| spec.name().to_string())
             .collect::<Vec<_>>();
-        let namespace_functions = visible_specs
-            .iter()
-            .filter_map(|spec| match spec {
-                ToolSpec::Namespace(namespace) => Some((
-                    namespace.name.clone(),
-                    namespace
-                        .tools
-                        .iter()
-                        .map(|tool| match tool {
-                            ResponsesApiNamespaceTool::Function(tool) => tool.name.clone(),
-                        })
-                        .collect::<Vec<_>>(),
-                )),
-                ToolSpec::Function(_)
-                | ToolSpec::ToolSearch { .. }
-                | ToolSpec::ImageGeneration { .. }
-                | ToolSpec::WebSearch { .. }
-                | ToolSpec::Freeform(_) => None,
-            })
-            .collect::<BTreeMap<_, _>>();
+        let namespace_functions = namespace_functions_by_name(&visible_specs);
         let registered_tool_names = router.registered_tool_names_for_test();
         let registered_names = registered_tool_names
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>();
-        let exposures = registered_tool_names
-            .iter()
-            .filter_map(|name| {
-                router
-                    .tool_exposure_for_test(name)
-                    .map(|exposure| (name.to_string(), exposure))
-            })
-            .collect::<BTreeMap<_, _>>();
+        let exposures = exposures_by_tool_name(&router, &registered_tool_names);
+        let parallel_support = parallel_support_by_tool_name(&router, &registered_tool_names);
 
         Self {
             visible_specs,
@@ -103,6 +81,7 @@ impl ToolPlanProbe {
             namespace_functions,
             registered_names,
             exposures,
+            parallel_support,
         }
     }
 
@@ -170,6 +149,69 @@ impl ToolPlanProbe {
             .get(name)
             .unwrap_or_else(|| panic!("expected registered tool `{name}`"))
     }
+
+    fn supports_parallel(&self, name: &str) -> bool {
+        *self
+            .parallel_support
+            .get(name)
+            .unwrap_or_else(|| panic!("expected registered tool `{name}`"))
+    }
+}
+
+fn namespace_functions_by_name(visible_specs: &[ToolSpec]) -> BTreeMap<String, Vec<String>> {
+    visible_specs
+        .iter()
+        .filter_map(|spec| match spec {
+            ToolSpec::Namespace(namespace) => Some((
+                namespace.name.clone(),
+                namespace
+                    .tools
+                    .iter()
+                    .map(|tool| match tool {
+                        ResponsesApiNamespaceTool::Function(tool) => tool.name.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            )),
+            ToolSpec::Function(_)
+            | ToolSpec::ToolSearch { .. }
+            | ToolSpec::ImageGeneration { .. }
+            | ToolSpec::WebSearch { .. }
+            | ToolSpec::Freeform(_) => None,
+        })
+        .collect()
+}
+
+fn exposures_by_tool_name(
+    router: &ToolRouter,
+    registered_tool_names: &[ToolName],
+) -> BTreeMap<String, ToolExposure> {
+    registered_tool_names
+        .iter()
+        .filter_map(|name| {
+            router
+                .tool_exposure_for_test(name)
+                .map(|exposure| (name.to_string(), exposure))
+        })
+        .collect()
+}
+
+fn parallel_support_by_tool_name(
+    router: &ToolRouter,
+    registered_tool_names: &[ToolName],
+) -> BTreeMap<String, bool> {
+    registered_tool_names
+        .iter()
+        .map(|name| {
+            let call = ToolCall {
+                tool_name: name.clone(),
+                call_id: "call-test".to_string(),
+                payload: ToolPayload::Function {
+                    arguments: "{}".to_string(),
+                },
+            };
+            (name.to_string(), router.tool_supports_parallel(&call))
+        })
+        .collect()
 }
 
 async fn probe_with(
@@ -482,6 +524,43 @@ async fn shell_family_registers_visible_unified_exec_and_hidden_legacy_shell() {
     plan.assert_registered_contains(&["exec_command", "write_stdin", "shell_command"]);
     assert_eq!(plan.exposure("shell_command"), ToolExposure::Hidden);
     assert!(has_parameter(plan.visible_spec("exec_command"), "shell"));
+}
+
+#[tokio::test]
+async fn unified_exec_public_surface_excludes_legacy_shell_aliases() {
+    let plan = probe(|turn| {
+        set_features(turn, &[Feature::ShellTool, Feature::UnifiedExec]);
+        set_feature(turn, Feature::ShellZshFork, /*enabled*/ false);
+        turn.model_info.shell_type = ConfigShellToolType::ShellCommand;
+    })
+    .await;
+
+    plan.assert_visible_contains(&["exec_command", "write_stdin"]);
+    plan.assert_visible_lacks(&["shell", "container.exec", "local_shell", "shell_command"]);
+}
+
+#[tokio::test]
+async fn unified_exec_parallel_support_applies_only_to_exec_command_in_shell_family() {
+    let plan = probe(|turn| {
+        set_features(turn, &[Feature::ShellTool, Feature::UnifiedExec]);
+        set_feature(turn, Feature::ShellZshFork, /*enabled*/ false);
+        turn.model_info.shell_type = ConfigShellToolType::ShellCommand;
+    })
+    .await;
+
+    assert!(plan.supports_parallel("exec_command"));
+    assert!(!plan.supports_parallel("write_stdin"));
+    assert!(!plan.supports_parallel("shell_command"));
+}
+
+#[test]
+fn unified_exec_removed_legacy_shell_symbols_stay_removed() {
+    let features_source = include_str!("../../../features/src/lib.rs");
+    let registry_source = include_str!("registry.rs");
+
+    assert!(!features_source.contains("LegacyShellCompat"));
+    assert!(!registry_source.contains("ToolHandlerKind::Shell"));
+    assert!(!registry_source.contains("ToolHandlerKind::ShellCommand"));
 }
 
 #[tokio::test]

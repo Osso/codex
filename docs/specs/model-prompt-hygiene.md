@@ -5,11 +5,11 @@ This spec covers two small but merge-sensitive fork-local changes that keep mode
 ## What it must do
 
 ### GPT-5.4 apply_patch wording
-- [ ] The GPT-5.4 model entry in `codex-rs/models-manager/models.json` contains a shortened, relaxed `apply_patch` instruction that encourages use of the patch tool.
-- [ ] The instruction does not over-constrain edit paths (no exhaustive list of required conditions).
+- [x] The GPT-5.4 model entry in `codex-rs/models-manager/models.json` contains the relaxed `apply_patch` instruction asserted by the prompt-hygiene test (`bundled_gpt54_keeps_relaxed_apply_patch_instruction` in `codex-rs/models-manager/src/manager_tests.rs`).
+- [x] The instruction does not contain the forbidden over-constraining apply-patch phrases enumerated by `bundled_gpt54_keeps_relaxed_apply_patch_instruction` in `codex-rs/models-manager/src/manager_tests.rs`.
 
 ### Snapshot ignore
-- [ ] `.gitignore` includes a rule ignoring `*.snap.new` files.
+- [x] `.gitignore` includes a rule ignoring `*.snap.new` files (`repo_gitignore_excludes_pending_insta_snapshots` in `codex-rs/models-manager/src/manager_tests.rs`).
 
 ## How it works
 
@@ -25,7 +25,11 @@ This spec covers two small but merge-sensitive fork-local changes that keep mode
 
 ## Tests asserting this spec
 
-- No automated tests. Re-run tests that consume model metadata when touching `models.json`; review pending snapshots directly before accepting them.
+- `codex-rs/models-manager/src/manager_tests.rs` — `bundled_gpt54_keeps_relaxed_apply_patch_instruction`, `repo_gitignore_excludes_pending_insta_snapshots`
+
+## Validated with
+
+- `just test -p codex-models-manager bundled_gpt54_keeps_relaxed_apply_patch_instruction repo_gitignore_excludes_pending_insta_snapshots`
 
 ## Known gaps (current cycle)
 

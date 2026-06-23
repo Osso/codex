@@ -144,6 +144,10 @@ pub(crate) enum KeymapEditIntent {
 pub(crate) enum AppEvent {
     /// Open the agent picker for switching active threads.
     OpenAgentPicker,
+    /// Print the currently known subagents into the transcript.
+    ShowAgentsList {
+        non_final_only: bool,
+    },
     /// Switch the active thread to the selected agent.
     SelectAgentThread(ThreadId),
 
@@ -1052,4 +1056,3 @@ pub(crate) enum ExitMode {
     /// cleanup that normally runs before `ShutdownComplete` can be missed.
     Immediate,
 }
-

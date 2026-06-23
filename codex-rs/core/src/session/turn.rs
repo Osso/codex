@@ -162,30 +162,7 @@ pub(crate) async fn run_turn(
     sess.record_context_updates_and_set_reference_context_item(turn_context.as_ref())
         .await;
 
-    // A Stop hook from the previous turn may have queued additional context to
-    // prepend to this turn's user input before the model sees it.
-    let pending_stop_hook_additional_context = {
-        let mut state = sess.state.lock().await;
-        state.take_pending_stop_hook_additional_context()
-    };
-    if let Some(additional_context) = pending_stop_hook_additional_context {
-        match input.iter_mut().find_map(|item| match item {
-            TurnInput::UserInput { content, .. } => Some(content),
-            _ => None,
-        }) {
-            Some(content) => prepend_user_text_input(content, additional_context),
-            None => input.insert(
-                0,
-                TurnInput::UserInput {
-                    content: vec![UserInput::Text {
-                        text: additional_context,
-                        text_elements: Vec::new(),
-                    }],
-                    client_id: None,
-                },
-            ),
-        }
-    }
+    prepend_pending_stop_hook_additional_context(&sess, &mut input).await;
 
     let (injection_items, explicitly_enabled_connectors) =
         build_skills_and_plugins(&sess, turn_context.as_ref(), &input, &cancellation_token).await?;
@@ -2405,6 +2382,39 @@ pub(crate) fn prepend_user_text_input(input: &mut Vec<UserInput>, text: String) 
             text_elements: Vec::new(),
         },
     );
+}
+
+/// Prepends any Stop-hook context from the previous turn to this turn's user input.
+pub(crate) async fn prepend_pending_stop_hook_additional_context(
+    sess: &Session,
+    input: &mut Vec<TurnInput>,
+) {
+    let pending_stop_hook_additional_context = {
+        let mut state = sess.state.lock().await;
+        state.take_pending_stop_hook_additional_context()
+    };
+    if let Some(additional_context) = pending_stop_hook_additional_context {
+        prepend_stop_hook_additional_context(input, additional_context);
+    }
+}
+
+fn prepend_stop_hook_additional_context(input: &mut Vec<TurnInput>, additional_context: String) {
+    match input.iter_mut().find_map(|item| match item {
+        TurnInput::UserInput { content, .. } => Some(content),
+        _ => None,
+    }) {
+        Some(content) => prepend_user_text_input(content, additional_context),
+        None => input.insert(
+            0,
+            TurnInput::UserInput {
+                content: vec![UserInput::Text {
+                    text: additional_context,
+                    text_elements: Vec::new(),
+                }],
+                client_id: None,
+            },
+        ),
+    }
 }
 
 #[cfg(test)]

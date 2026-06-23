@@ -978,6 +978,47 @@ mod tests {
     }
 
     #[test]
+    fn toml_hook_discovery_registers_stop_hooks() {
+        let layer = ConfigLayerEntry::new(
+            ConfigLayerSource::User {
+                file: test_path_buf("/tmp/config.toml").abs(),
+                profile: None,
+            },
+            serde_json::from_value(serde_json::json!({
+                "hooks": {
+                    "Stop": [{
+                        "hooks": [{
+                            "type": "command",
+                            "command": "echo stop",
+                            "timeout": 5,
+                        }],
+                    }],
+                },
+            }))
+            .expect("config TOML should deserialize"),
+        );
+        let mut warnings = Vec::new();
+
+        let (_, hooks) = super::load_toml_hooks_from_layer(&layer, &mut warnings)
+            .expect("stop hooks should load from config.toml");
+
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(
+            hooks.stop,
+            vec![MatcherGroup {
+                matcher: None,
+                hooks: vec![HookHandlerConfig::Command {
+                    command: "echo stop".to_string(),
+                    command_windows: None,
+                    timeout_sec: Some(5),
+                    r#async: false,
+                    status_message: None,
+                }],
+            }]
+        );
+    }
+
+    #[test]
     fn pre_tool_use_resolves_windows_command_override_during_discovery() {
         let mut handlers = Vec::new();
         let mut warnings = Vec::new();

@@ -1413,7 +1413,6 @@ fn guardian_output_schema_requires_only_outcome_and_allows_optional_details() {
     );
 }
 
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_review_request_layout_matches_model_visible_request_snapshot()
 -> anyhow::Result<()> {

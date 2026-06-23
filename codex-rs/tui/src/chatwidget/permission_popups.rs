@@ -53,12 +53,14 @@ impl ChatWidget {
             if !include_read_only && preset.id == "read-only" {
                 continue;
             }
-            let base_name = if preset.id == "auto" && windows_degraded_sandbox_enabled {
-                format!("{ASK_FOR_APPROVAL_LABEL} (non-admin sandbox)")
-            } else if preset.id == "auto" {
-                ASK_FOR_APPROVAL_LABEL.to_string()
-            } else {
-                preset.label.to_string()
+            let base_name = match preset.id {
+                "auto" if windows_degraded_sandbox_enabled => {
+                    "Ask Me (non-admin sandbox)".to_string()
+                }
+                "auto" => "Ask Me".to_string(),
+                "no-prompts" => "Never Ask/Deny".to_string(),
+                "full-access" => "Auto Approve".to_string(),
+                _ => preset.label.to_string(),
             };
             let base_description =
                 Some(preset.description.replace(" (Identical to Agent mode)", ""));
@@ -100,7 +102,7 @@ impl ChatWidget {
 
                 if guardian_approval_enabled {
                     items.push(SelectionItem {
-                        name: APPROVE_FOR_ME_LABEL.to_string(),
+                        name: "LLM Approved".to_string(),
                         description: Some(AUTO_REVIEW_DESCRIPTION.to_string()),
                         is_current: current_review_policy == ApprovalsReviewer::AutoReview
                             && Self::preset_matches_current(
@@ -111,7 +113,7 @@ impl ChatWidget {
                             ),
                         actions: self.permission_mode_actions(
                             &preset,
-                            APPROVE_FOR_ME_LABEL.to_string(),
+                            "LLM Approved".to_string(),
                             ApprovalsReviewer::AutoReview,
                             /*profile_selection*/ None,
                             /*return_to_permissions*/ !include_read_only,

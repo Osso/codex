@@ -37,10 +37,8 @@ use serde_json::Value;
 use tracing::instrument;
 
 pub(crate) type ToolTelemetryTags = Vec<(&'static str, String)>;
-
 pub use codex_tools::ToolExecutor;
 pub use codex_tools::ToolExposure;
-
 /// Typed runtime contract for locally executed tools.
 ///
 /// Implementers provide the shared `ToolExecutor` behavior plus optional
@@ -524,13 +522,14 @@ impl ToolRegistry {
                         invocation.pre_tool_use_approval_required = approval_required;
                     }
                     Err(err) => {
+                        let err = FunctionCallError::RespondToModel(format!(
+                            "PreToolUse hook rewrite failed: {err}"
+                        ));
                         dispatch_trace.record_failed(&err);
                         notify_tool_finish_if_unclaimed(
                             &invocation,
                             terminal_outcome_reached.as_deref(),
-                            ToolCallOutcome::Failed {
-                                handler_executed: false,
-                            },
+                            ToolCallOutcome::Blocked,
                         )
                         .await;
                         return Err(err);

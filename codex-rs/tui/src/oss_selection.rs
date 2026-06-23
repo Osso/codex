@@ -1,13 +1,12 @@
 use std::io;
 use std::sync::LazyLock;
 
-use crate::legacy_core::config::set_default_oss_provider;
 use crate::key_hint;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
 use codex_model_provider_info::DEFAULT_LMSTUDIO_PORT;
-use codex_model_provider_info::LMSTUDIO_OSS_PROVIDER_ID;
 use codex_model_provider_info::DEFAULT_OLLAMA_PORT;
+use codex_model_provider_info::LMSTUDIO_OSS_PROVIDER_ID;
 use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
 use crossterm::event::Event;
 use crossterm::event::KeyCode;
@@ -391,16 +390,26 @@ async fn check_port_status(port: u16) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyEventState;
+
+    fn press(code: KeyCode) -> KeyEvent {
+        KeyEvent {
+            code,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::NONE,
+        }
+    }
 
     #[test]
-    fn ctrl_h_l_move_provider_selection() {
-        let mut widget = OssSelectionWidget::new(ProviderStatus::Unknown)
-            .expect("widget should initialize");
+    fn arrow_keys_wrap_single_provider_selection() {
+        let mut widget =
+            OssSelectionWidget::new(ProviderStatus::Unknown).expect("widget should initialize");
 
         assert_eq!(widget.selected_option, 0);
-        widget.handle_key_event(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
-        assert_eq!(widget.selected_option, 1);
-        widget.handle_key_event(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
+        widget.handle_key_event(press(KeyCode::Right));
+        assert_eq!(widget.selected_option, 0);
+        widget.handle_key_event(press(KeyCode::Left));
         assert_eq!(widget.selected_option, 0);
     }
 }

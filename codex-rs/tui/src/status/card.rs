@@ -697,8 +697,8 @@ fn status_approval_label(
 ) -> String {
     if approval_policy == AskForApproval::OnRequest {
         return match approvals_reviewer {
-            ApprovalsReviewer::AutoReview => "Approve for me".to_string(),
-            ApprovalsReviewer::User => "Ask for approval".to_string(),
+            ApprovalsReviewer::AutoReview => "LLM Approved".to_string(),
+            ApprovalsReviewer::User => "Ask Me".to_string(),
         };
     }
 

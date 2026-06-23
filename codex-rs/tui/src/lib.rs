@@ -4,10 +4,8 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 #![deny(clippy::disallowed_methods)]
 use crate::legacy_core::check_execpolicy_for_warnings;
-use crate::legacy_core::config::Config;
 use crate::legacy_core::config::ConfigBuilder;
 use crate::legacy_core::config::ConfigOverrides;
-use crate::legacy_core::config::load_config_as_toml_with_cli_and_loader_overrides;
 use crate::legacy_core::config::ConfigTomlLoadResult;
 use crate::legacy_core::config::load_config_toml_with_layer_stack;
 use crate::legacy_core::config::resolve_bootstrap_auth_keyring_backend_kind;
@@ -44,6 +42,7 @@ use codex_config::CloudConfigBundleLoader;
 use codex_config::ConfigLoadError;
 use codex_config::LoaderOverrides;
 use codex_config::format_config_error_with_source;
+use codex_core::Config;
 use codex_exec_server::EnvironmentManager;
 use codex_exec_server::ExecServerRuntimePaths;
 use codex_login::AuthConfig;
@@ -857,12 +856,11 @@ pub async fn run_main(
             "`--worktree` cannot be used with `--remote`.",
         ));
     }
-    if let Some(name) = cli.worktree.take() {
-        let base_dir = cli.cwd.as_deref().unwrap_or_else(|| Path::new("."));
-        cli.cwd = Some(
-            codex_git_utils::create_or_reuse_codex_worktree(base_dir, &name)
-                .map_err(std::io::Error::other)?,
-        );
+    let worktree = cli.worktree.take();
+    if let Some(resolved_cwd) =
+        resolve_worktree_cwd_for_startup(worktree.as_deref(), cli.cwd.as_deref())?
+    {
+        cli.cwd = Some(resolved_cwd);
     }
     let strict_config = cli.strict_config;
     let (sandbox_mode, approval_policy) = if cli.dangerously_bypass_approvals_and_sandbox {
@@ -1277,6 +1275,22 @@ pub async fn run_main(
     )
     .await
     .map_err(|err| std::io::Error::other(err.to_string()))
+}
+
+fn resolve_worktree_cwd_for_startup(
+    worktree: Option<&str>,
+    cwd: Option<&Path>,
+) -> std::io::Result<Option<PathBuf>> {
+    match worktree {
+        Some(name) => {
+            let base_dir = cwd.unwrap_or_else(|| Path::new("."));
+            Ok(Some(
+                codex_git_utils::create_or_reuse_codex_worktree(base_dir, name)
+                    .map_err(std::io::Error::other)?,
+            ))
+        }
+        None => Ok(cwd.map(Path::to_path_buf)),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2006,6 +2020,39 @@ fn should_show_login_screen(login_status: LoginStatus, config: &Config) -> bool 
 }
 
 #[cfg(test)]
+#[path = "worktree_startup_tests.rs"]
+mod worktree_startup_tests;
+
+/// Pop a string value from CLI `-c key=value` overrides by key.
+/// Returns `Ok(None)` if the key is absent.
+fn pop_string_cli_override(
+    cli_overrides: &mut Vec<(String, toml::Value)>,
+    key: &str,
+) -> std::io::Result<Option<String>> {
+    use std::io::ErrorKind;
+    let mut value = None;
+    let mut index = 0;
+    while index < cli_overrides.len() {
+        if cli_overrides[index].0 == key {
+            let (_, candidate) = cli_overrides.remove(index);
+            let candidate = match candidate {
+                toml::Value::String(s) => s,
+                other => {
+                    return Err(std::io::Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("`{key}` override must be a string, got {other}"),
+                    ));
+                }
+            };
+            value = Some(candidate);
+        } else {
+            index += 1;
+        }
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::legacy_core::config::ConfigBuilder;
@@ -2028,6 +2075,7 @@ mod tests {
     use codex_protocol::protocol::TurnContextItem;
     use pretty_assertions::assert_eq;
     use serial_test::serial;
+    use std::path::Path;
     use tempfile::TempDir;
 
     async fn build_config(temp_dir: &TempDir) -> std::io::Result<Config> {
@@ -2770,7 +2818,6 @@ mod tests {
         Ok(())
     }
 
-
     #[tokio::test]
     #[serial]
     async fn windows_shows_trust_prompt_without_sandbox() -> std::io::Result<()> {
@@ -3190,33 +3237,4 @@ trust_level = "untrusted"
         assert_eq!(cwd, sqlite_cwd);
         Ok(())
     }
-}
-
-/// Pop a string value from CLI `-c key=value` overrides by key.
-/// Returns `Ok(None)` if the key is absent.
-fn pop_string_cli_override(
-    cli_overrides: &mut Vec<(String, toml::Value)>,
-    key: &str,
-) -> std::io::Result<Option<String>> {
-    use std::io::ErrorKind;
-    let mut value = None;
-    let mut index = 0;
-    while index < cli_overrides.len() {
-        if cli_overrides[index].0 == key {
-            let (_, candidate) = cli_overrides.remove(index);
-            let candidate = match candidate {
-                toml::Value::String(s) => s,
-                other => {
-                    return Err(std::io::Error::new(
-                        ErrorKind::InvalidInput,
-                        format!("`{key}` override must be a string, got {other}"),
-                    ));
-                }
-            };
-            value = Some(candidate);
-        } else {
-            index += 1;
-        }
-    }
-    Ok(value)
 }

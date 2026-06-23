@@ -480,6 +480,36 @@ mod tests {
     }
 
     #[test]
+    fn stop_input_marks_when_stop_hook_is_already_active() {
+        let input = crate::schema::StopCommandInput {
+            session_id: "session-1".to_string(),
+            turn_id: "turn-1".to_string(),
+            transcript_path: crate::schema::NullableString::from_path(None),
+            cwd: "/tmp".to_string(),
+            hook_event_name: "Stop".to_string(),
+            model: "gpt-5.3-codex".to_string(),
+            permission_mode: "default".to_string(),
+            stop_hook_active: true,
+            last_assistant_message: crate::schema::NullableString::from_string(None),
+        };
+
+        assert_eq!(
+            serde_json::to_value(input).expect("stop hook input should serialize"),
+            serde_json::json!({
+                "session_id": "session-1",
+                "turn_id": "turn-1",
+                "transcript_path": null,
+                "cwd": "/tmp",
+                "hook_event_name": "Stop",
+                "model": "gpt-5.3-codex",
+                "permission_mode": "default",
+                "stop_hook_active": true,
+                "last_assistant_message": null,
+            })
+        );
+    }
+
+    #[test]
     fn parse_completed_extracts_additional_context() {
         let parsed = parse_completed(
             &handler(),

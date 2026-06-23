@@ -927,7 +927,7 @@ impl RuntimeKeymap {
                     alt(KeyCode::Char('.')),
                     shift(KeyCode::Up)
                 ],
-                edit_queued_message: default_bindings![alt(KeyCode::Up), shift(KeyCode::Left)],
+                edit_queued_message: default_bindings![plain(KeyCode::Up)],
             },
             composer: ComposerKeymap {
                 submit: default_bindings![plain(KeyCode::Enter)],
@@ -1109,7 +1109,7 @@ impl RuntimeKeymap {
                 jump_top: default_bindings![plain(KeyCode::Home)],
                 jump_bottom: default_bindings![plain(KeyCode::End)],
                 close: default_bindings![plain(KeyCode::Char('q')), ctrl(KeyCode::Char('c'))],
-                close_transcript: default_bindings![ctrl(KeyCode::Char('t'))],
+                close_transcript: default_bindings![plain(KeyCode::Esc)],
             },
             list: ListKeymap {
                 move_up: default_bindings![
@@ -1805,24 +1805,7 @@ const MAIN_RESERVED_BINDINGS: &[(&str, KeyBinding)] = &[
     ),
 ];
 
-const TRANSCRIPT_BACKTRACK_RESERVED_BINDINGS: &[(&str, KeyBinding)] = &[
-    (
-        "fixed.transcript_edit_previous",
-        key_hint::plain(KeyCode::Esc),
-    ),
-    (
-        "fixed.transcript_edit_previous",
-        key_hint::plain(KeyCode::Left),
-    ),
-    (
-        "fixed.transcript_edit_next",
-        key_hint::plain(KeyCode::Right),
-    ),
-    (
-        "fixed.transcript_confirm_edit",
-        key_hint::plain(KeyCode::Enter),
-    ),
-];
+const TRANSCRIPT_BACKTRACK_RESERVED_BINDINGS: &[(&str, KeyBinding)] = &[];
 
 /// Resolve one action with context -> global -> default precedence.
 ///
@@ -2225,7 +2208,7 @@ mod tests {
         );
         assert_eq!(
             runtime.chat.edit_queued_message,
-            vec![key_hint::alt(KeyCode::Up), key_hint::shift(KeyCode::Left)]
+            vec![key_hint::plain(KeyCode::Up)]
         );
         assert_eq!(
             runtime.composer.history_search_previous,
@@ -2731,11 +2714,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pager_bindings_that_collide_with_transcript_backtrack_keys() {
+    fn pager_bindings_do_not_reserve_removed_transcript_edit_keys() {
         let mut keymap = TuiKeymap::default();
         keymap.pager.close = Some(one("left"));
 
-        expect_conflict(&keymap, "close", "fixed.transcript_edit_previous");
+        let resolved = RuntimeKeymap::from_config(&keymap).expect("left should be remappable");
+        assert_eq!(
+            resolved.pager.close,
+            default_bindings![plain(KeyCode::Left)]
+        );
     }
 
     #[test]

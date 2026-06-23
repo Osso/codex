@@ -2,6 +2,7 @@ use super::*;
 use crate::exec::ExecCapturePolicy;
 use crate::exec::ExecExpiration;
 use crate::sandboxing::ExecOptions;
+use crate::shell::Shell;
 use crate::shell::ShellType;
 use crate::tools::sandboxing::SandboxAttempt;
 use crate::tools::sandboxing::managed_network_for_sandbox_permissions;
@@ -34,6 +35,13 @@ use tempfile::tempdir;
 
 struct StaticReloader;
 
+fn bash_for_rewrite_tests() -> Shell {
+    Shell {
+        shell_type: ShellType::Bash,
+        shell_path: PathBuf::from("/bin/bash"),
+    }
+}
+
 impl ConfigReloader for StaticReloader {
     fn source_label(&self) -> String {
         "test config state".to_string()
@@ -46,6 +54,44 @@ impl ConfigReloader for StaticReloader {
     fn reload_now(&self) -> ConfigReloaderFuture<'_, ConfigState> {
         Box::pin(async { Err(anyhow::anyhow!("force reload is not supported in tests")) })
     }
+}
+
+#[test]
+fn permission_prompt_updated_input_command_rewrites_through_shell() {
+    let rewritten = command_from_permission_prompt_updated_input(
+        &serde_json::json!({ "command": "echo rewritten" }),
+        &bash_for_rewrite_tests(),
+    )
+    .expect("command updatedInput should rewrite");
+
+    assert_eq!(
+        rewritten,
+        RewrittenCommand {
+            command: vec![
+                "/bin/bash".to_string(),
+                "-c".to_string(),
+                "echo rewritten".to_string()
+            ],
+            hook_command: "echo rewritten".to_string(),
+        }
+    );
+}
+
+#[test]
+fn permission_prompt_updated_input_argv_rewrites_exact_command() {
+    let rewritten = command_from_permission_prompt_updated_input(
+        &serde_json::json!({ "argv": ["/usr/bin/printf", "rewritten"] }),
+        &bash_for_rewrite_tests(),
+    )
+    .expect("argv updatedInput should rewrite");
+
+    assert_eq!(
+        rewritten,
+        RewrittenCommand {
+            command: vec!["/usr/bin/printf".to_string(), "rewritten".to_string()],
+            hook_command: "/usr/bin/printf rewritten".to_string(),
+        }
+    );
 }
 
 fn shell_with_snapshot(

@@ -10,6 +10,8 @@ use std::panic;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -64,6 +66,9 @@ mod terminal_stderr;
 /// Target frame interval for UI redraw scheduling.
 pub(crate) const TARGET_FRAME_INTERVAL: Duration = frame_rate_limiter::MIN_FRAME_INTERVAL;
 
+#[cfg(test)]
+static TERMINAL_INPUT_FLUSH_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 /// A type alias for the terminal type used in this application
 pub type Terminal = CustomTerminal<CrosstermBackend<Stdout>>;
 
@@ -96,13 +101,16 @@ impl Drop for Tui {
 mod tests {
     use std::io::Write as _;
 
+    use super::TERMINAL_INPUT_FLUSH_COUNT;
     use super::clear_for_viewport_change;
+    use super::flush_terminal_input_after_restore;
     use super::should_emit_notification;
     use crate::custom_terminal::Terminal as CustomTerminal;
     use crate::test_backend::VT100Backend;
     use codex_config::types::NotificationCondition;
     use ratatui::layout::Position;
     use ratatui::layout::Rect;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn unfocused_notification_condition_is_suppressed_when_focused() {
@@ -126,6 +134,15 @@ mod tests {
             NotificationCondition::Unfocused,
             /*terminal_focused*/ false
         ));
+    }
+
+    #[test]
+    fn restored_terminal_flushes_buffered_input() {
+        TERMINAL_INPUT_FLUSH_COUNT.store(0, Ordering::Relaxed);
+
+        flush_terminal_input_after_restore();
+
+        assert_eq!(TERMINAL_INPUT_FLUSH_COUNT.load(Ordering::Relaxed), 1);
     }
 
     #[test]
@@ -338,6 +355,8 @@ impl RestoreMode {
 /// For example, clears any user input that occurred while the crossterm EventStream was dropped.
 #[cfg(unix)]
 fn flush_terminal_input_buffer() {
+    record_terminal_input_buffer_flush();
+
     // Safety: flushing the stdin queue is safe and does not move ownership.
     let result = unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
     if result != 0 {
@@ -350,6 +369,8 @@ fn flush_terminal_input_buffer() {
 /// For example, clears any user input that occurred while the crossterm EventStream was dropped.
 #[cfg(windows)]
 fn flush_terminal_input_buffer() {
+    record_terminal_input_buffer_flush();
+
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::System::Console::FlushConsoleInputBuffer;
@@ -371,7 +392,21 @@ fn flush_terminal_input_buffer() {
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(crate) fn flush_terminal_input_buffer() {}
+pub(crate) fn flush_terminal_input_buffer() {
+    record_terminal_input_buffer_flush();
+}
+
+fn flush_terminal_input_after_restore() {
+    flush_terminal_input_buffer();
+}
+
+#[cfg(test)]
+fn record_terminal_input_buffer_flush() {
+    TERMINAL_INPUT_FLUSH_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(not(test))]
+fn record_terminal_input_buffer_flush() {}
 
 /// Initialize the terminal (inline viewport; history stays in normal scrollback)
 pub(crate) fn init() -> Result<InitializedTerminal> {
@@ -676,7 +711,7 @@ impl Tui {
             tracing::warn!("failed to re-enable terminal modes after external program: {err}");
         }
         // After the external program `f` finishes, reset terminal state and flush any buffered keypresses.
-        flush_terminal_input_buffer();
+        flush_terminal_input_after_restore();
 
         if was_alt_screen {
             let _ = self.enter_alt_screen();

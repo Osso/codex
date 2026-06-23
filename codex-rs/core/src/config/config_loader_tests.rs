@@ -153,6 +153,39 @@ async fn cli_overrides_resolve_relative_paths_against_cwd() -> std::io::Result<(
 }
 
 #[tokio::test]
+async fn permission_prompt_tool_loads_from_config_and_cli_override() -> std::io::Result<()> {
+    let codex_home = tempdir().expect("tempdir");
+    std::fs::write(
+        codex_home.path().join(CONFIG_TOML_FILE),
+        r#"permission_prompt_tool = "mcp__config_server__approval_prompt""#,
+    )?;
+
+    let config = ConfigBuilder::default()
+        .codex_home(codex_home.path().to_path_buf())
+        .build()
+        .await?;
+    assert_eq!(
+        config.permission_prompt_tool.as_deref(),
+        Some("mcp__config_server__approval_prompt")
+    );
+
+    let config = ConfigBuilder::default()
+        .codex_home(codex_home.path().to_path_buf())
+        .cli_overrides(vec![(
+            "permission_prompt_tool".to_string(),
+            TomlValue::String("mcp__override_server__approval_prompt".to_string()),
+        )])
+        .build()
+        .await?;
+    assert_eq!(
+        config.permission_prompt_tool.as_deref(),
+        Some("mcp__override_server__approval_prompt")
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn returns_config_error_for_invalid_user_config_toml() {
     let tmp = tempdir().expect("tempdir");
     let contents = r#"model = "gpt-4"

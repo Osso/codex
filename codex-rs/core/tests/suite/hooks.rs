@@ -56,6 +56,7 @@ use tokio::time::timeout;
 const FIRST_CONTINUATION_PROMPT: &str = "Retry with exactly the phrase meow meow meow.";
 const SECOND_CONTINUATION_PROMPT: &str = "Now tighten it to just: meow.";
 const BLOCKED_PROMPT_CONTEXT: &str = "Remember the blocked lighthouse note.";
+const STOP_ADDITIONAL_CONTEXT: &str = "Review PLAN.md before the next user turn.";
 const PERMISSION_REQUEST_HOOK_MATCHER: &str = "^Bash$";
 const PERMISSION_REQUEST_ALLOW_REASON: &str = "should not be used for allow";
 
@@ -147,10 +148,46 @@ if invocation_index < len(block_prompts):
     print(json.dumps({{"decision": "block", "reason": block_prompts[invocation_index]}}))
 else:
     print(json.dumps({{"systemMessage": f"stop hook pass {{invocation_index + 1}} complete"}}))
-"#,
+	"#,
         log_path = log_path.display(),
         prompts_json = prompts_json,
     );
+
+    fs::write(&script_path, script).context("write stop hook script")?;
+    write_single_stop_hook_config(home, &script_path)?;
+    Ok(())
+}
+
+fn write_stop_additional_context_hook(home: &Path, additional_context: &str) -> Result<()> {
+    let script_path = home.join("stop_additional_context_hook.py");
+    let log_path = home.join("stop_hook_log.jsonl");
+    let additional_context_json = serde_json::to_string(additional_context)
+        .context("serialize stop hook additional context for test")?;
+    let script = format!(
+        r#"import json
+from pathlib import Path
+import sys
+
+payload = json.load(sys.stdin)
+with Path(r"{log_path}").open("a", encoding="utf-8") as handle:
+    handle.write(json.dumps(payload) + "\n")
+
+print(json.dumps({{
+    "continue": True,
+    "hookSpecificOutput": {{
+        "hookEventName": "Stop",
+        "additionalContext": {additional_context_json}
+    }}
+}}))
+"#,
+        log_path = log_path.display(),
+    );
+    fs::write(&script_path, script).context("write stop additional context hook script")?;
+    write_single_stop_hook_config(home, &script_path)?;
+    Ok(())
+}
+
+fn write_single_stop_hook_config(home: &Path, script_path: &Path) -> Result<()> {
     let hooks = serde_json::json!({
         "hooks": {
             "Stop": [{
@@ -163,9 +200,7 @@ else:
         }
     });
 
-    fs::write(&script_path, script).context("write stop hook script")?;
-    fs::write(home.join("hooks.json"), hooks.to_string()).context("write hooks.json")?;
-    Ok(())
+    fs::write(home.join("hooks.json"), hooks.to_string()).context("write hooks.json")
 }
 
 fn write_parallel_stop_hooks(home: &Path, prompts: &[&str]) -> Result<()> {
@@ -442,6 +477,77 @@ print(json.dumps({{
     });
 
     fs::write(&script_path, script).context("write updating pre tool use hook script")?;
+    fs::write(home.join("hooks.json"), hooks.to_string()).context("write hooks.json")?;
+    Ok(())
+}
+
+fn write_competing_updating_pre_tool_use_hooks(
+    home: &Path,
+    matcher: &str,
+    fast_updated_input: &Value,
+    slow_updated_input: &Value,
+) -> Result<()> {
+    let script_path = home.join("competing_pre_tool_use_hook.py");
+    let fast_log_path = home.join("pre_tool_use_fast_hook_log.jsonl");
+    let slow_log_path = home.join("pre_tool_use_slow_hook_log.jsonl");
+    let fast_updated_input_json =
+        serde_json::to_string(fast_updated_input).context("serialize fast updated input")?;
+    let slow_updated_input_json =
+        serde_json::to_string(slow_updated_input).context("serialize slow updated input")?;
+    let script = format!(
+        r#"import json
+from pathlib import Path
+import sys
+import time
+
+label = sys.argv[1]
+payload = json.load(sys.stdin)
+
+if label == "fast":
+    log_path = Path(r"{fast_log_path}")
+    updated_input = {fast_updated_input_json}
+else:
+    time.sleep(0.2)
+    log_path = Path(r"{slow_log_path}")
+    updated_input = {slow_updated_input_json}
+
+with log_path.open("a", encoding="utf-8") as handle:
+    handle.write(json.dumps(payload) + "\n")
+
+print(json.dumps({{
+    "hookSpecificOutput": {{
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "updatedInput": updated_input
+    }}
+}}))
+"#,
+        fast_log_path = fast_log_path.display(),
+        fast_updated_input_json = fast_updated_input_json,
+        slow_log_path = slow_log_path.display(),
+        slow_updated_input_json = slow_updated_input_json,
+    );
+    let hooks = serde_json::json!({
+        "hooks": {
+            "PreToolUse": [{
+                "matcher": matcher,
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": format!("python3 {} fast", script_path.display()),
+                        "statusMessage": "fast pre tool rewrite",
+                    },
+                    {
+                        "type": "command",
+                        "command": format!("python3 {} slow", script_path.display()),
+                        "statusMessage": "slow pre tool rewrite",
+                    }
+                ]
+            }]
+        }
+    });
+
+    fs::write(&script_path, script).context("write competing pre tool hook script")?;
     fs::write(home.join("hooks.json"), hooks.to_string()).context("write hooks.json")?;
     Ok(())
 }
@@ -1174,6 +1280,58 @@ async fn stop_hook_can_block_multiple_times_in_same_turn() -> Result<()> {
 }
 
 #[tokio::test]
+async fn stop_hook_additional_context_reaches_next_model_request() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_assistant_message("msg-1", "first draft"),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-2", "second draft"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let mut builder = test_codex()
+        .with_pre_build_hook(|home| {
+            write_stop_additional_context_hook(home, STOP_ADDITIONAL_CONTEXT)
+                .expect("failed to write stop additional context hook fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    test.submit_turn("first prompt").await?;
+    test.submit_turn("second prompt").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let second_user_texts = requests[1].message_input_texts("user");
+    let context_position = second_user_texts
+        .iter()
+        .position(|text| text.contains(STOP_ADDITIONAL_CONTEXT))
+        .expect("second request should include pending stop hook context");
+    let prompt_position = second_user_texts
+        .iter()
+        .position(|text| text.contains("second prompt"))
+        .expect("second request should include accepted user prompt");
+    assert!(
+        context_position < prompt_position,
+        "stop hook context should be prepended before the next user prompt",
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_start_hook_sees_materialized_transcript_path() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -1254,6 +1412,71 @@ async fn session_start_runs_before_user_prompt_submit_on_first_turn() -> Result<
     assert_eq!(
         hook_inputs[1].get("prompt").and_then(Value::as_str),
         Some("hello")
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_start_additional_context_reaches_first_model_request() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let response = mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_assistant_message("msg-1", "hello after session start"),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let additional_context = "remember the startup reef";
+
+    let mut builder = test_codex()
+        .with_pre_build_hook(move |home| {
+            write_session_start_hook_with_context(home, additional_context)
+                .expect("failed to write session start hook test fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    test.submit_turn("hello").await?;
+
+    let request = response.single_request();
+    let input = request.input();
+    let message_has_text = |item: &Value, role: &str, text: &str| {
+        if item.get("role").and_then(Value::as_str) != Some(role) {
+            return false;
+        }
+
+        let Some(content) = item.get("content").and_then(Value::as_array) else {
+            return false;
+        };
+
+        content
+            .iter()
+            .any(|span| span.get("text").and_then(Value::as_str) == Some(text))
+    };
+    let context_index = input
+        .iter()
+        .position(|item| message_has_text(item, "developer", additional_context))
+        .context("session start additional context developer message")?;
+    let user_index = input
+        .iter()
+        .position(|item| message_has_text(item, "user", "hello"))
+        .context("first user prompt message")?;
+
+    assert!(
+        context_index < user_index,
+        "session-start context should be recorded before the first user prompt"
+    );
+    assert!(
+        request
+            .message_input_texts("user")
+            .iter()
+            .all(|text| !text.contains(additional_context)),
+        "session-start additional context should stay out of user content"
     );
 
     Ok(())
@@ -2710,6 +2933,168 @@ async fn pre_tool_use_rewrites_shell_command_before_execution() -> Result<()> {
 #[tokio::test]
 async fn pre_tool_use_rewrites_exec_command_before_execution() -> Result<()> {
     assert_pre_tool_use_rewrites_bash_surface(BashRewriteSurface::ExecCommand).await
+}
+
+#[tokio::test]
+async fn pre_tool_use_multiple_rewrite_hooks_each_receive_original_input() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "pretooluse-multiple-rewrite";
+    let marker_dir =
+        TempDir::new().context("create competing pre tool rewrite marker directory")?;
+    let original_marker = marker_dir.path().join("original");
+    let fast_marker = marker_dir.path().join("fast");
+    let slow_marker = marker_dir.path().join("slow");
+    let original_command = format!("printf original > {}", original_marker.display());
+    let fast_command = format!("printf fast > {}", fast_marker.display());
+    let slow_command = format!("printf slow > {}", slow_marker.display());
+    let args = serde_json::json!({ "command": original_command });
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_function_call(call_id, "shell_command", &serde_json::to_string(&args)?),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "multiple hook rewrite done"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let fast_updated_input = serde_json::json!({ "command": fast_command });
+    let slow_updated_input = serde_json::json!({ "command": slow_command });
+    let mut builder = test_codex()
+        .with_pre_build_hook(move |home| {
+            write_competing_updating_pre_tool_use_hooks(
+                home,
+                "^Bash$",
+                &fast_updated_input,
+                &slow_updated_input,
+            )
+            .expect("failed to write competing pre tool use hooks");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    test.submit_turn_with_permission_profile(
+        "run the shell command with competing rewrites",
+        PermissionProfile::Disabled,
+    )
+    .await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    requests[1].function_call_output(call_id);
+    assert!(
+        !original_marker.exists(),
+        "original command should not execute after rewrite"
+    );
+    assert!(
+        !fast_marker.exists(),
+        "fast rewrite should not execute when the slower hook finishes last"
+    );
+    assert_eq!(
+        fs::read_to_string(&slow_marker).context("read slow rewrite marker")?,
+        "slow"
+    );
+
+    let fast_hook_inputs = read_hook_inputs_from_log(
+        test.codex_home_path()
+            .join("pre_tool_use_fast_hook_log.jsonl")
+            .as_path(),
+    )?;
+    let slow_hook_inputs = read_hook_inputs_from_log(
+        test.codex_home_path()
+            .join("pre_tool_use_slow_hook_log.jsonl")
+            .as_path(),
+    )?;
+    assert_eq!(fast_hook_inputs.len(), 1);
+    assert_eq!(slow_hook_inputs.len(), 1);
+    assert_eq!(
+        fast_hook_inputs[0]["tool_input"]["command"],
+        original_command
+    );
+    assert_eq!(
+        slow_hook_inputs[0]["tool_input"]["command"],
+        original_command
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_tool_use_invalid_updated_input_blocks_command_with_rewrite_error() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "pretooluse-invalid-rewrite";
+    let marker = std::env::temp_dir().join("pretooluse-invalid-rewrite-marker");
+    let command = format!("printf original > {}", marker.display());
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_function_call(
+                    call_id,
+                    "shell_command",
+                    &serde_json::to_string(&serde_json::json!({ "command": command }))?,
+                ),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "rewrite failed"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let invalid_updated_input = serde_json::json!({ "not_command": "printf rewritten" });
+    let mut builder = test_codex()
+        .with_pre_build_hook(move |home| {
+            write_updating_pre_tool_use_hook(home, "^Bash$", &invalid_updated_input)
+                .expect("failed to write invalid updating pre tool use hook fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    if marker.exists() {
+        fs::remove_file(&marker).context("remove stale invalid rewrite marker")?;
+    }
+
+    test.submit_turn_with_permission_profile(
+        "run the invalidly rewritten shell command",
+        PermissionProfile::Disabled,
+    )
+    .await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let output_item = requests[1].function_call_output(call_id);
+    let output = output_item
+        .get("output")
+        .and_then(Value::as_str)
+        .expect("shell command output string");
+    assert!(
+        output.contains(
+            "PreToolUse hook rewrite failed: hook returned updatedInput without string field `command`"
+        ),
+        "expected prefixed rewrite failure, got {output:?}"
+    );
+    assert!(
+        !marker.exists(),
+        "invalidly rewritten command should not run"
+    );
+
+    Ok(())
 }
 
 #[tokio::test]

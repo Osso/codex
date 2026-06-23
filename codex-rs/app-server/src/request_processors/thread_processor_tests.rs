@@ -759,6 +759,7 @@ mod thread_processor_behavior_tests {
             service_tier: Some("flex".to_string()),
             approval_policy: codex_protocol::protocol::AskForApproval::OnRequest,
             approvals_reviewer: codex_protocol::config_types::ApprovalsReviewer::User,
+            permission_prompt_tool: None,
             permission_profile: codex_protocol::models::PermissionProfile::Disabled,
             active_permission_profile: None,
             environments: TurnEnvironmentSelections::new(cwd, Vec::new()),

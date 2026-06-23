@@ -510,16 +510,21 @@ impl CoreShellActionProvider {
                 let decision = session
                     .request_command_approval(
                         &turn,
-                        call_id,
-                        approval_id,
-                        environment_id,
-                        command,
-                        workdir.clone(),
-                        /*reason*/ None,
-                        /*network_approval_context*/ None,
-                        /*proposed_execpolicy_amendment*/ None,
-                        additional_permissions,
-                        Some(vec![ReviewDecision::Approved, ReviewDecision::Abort]),
+                        crate::session::CommandApprovalRequest {
+                            call_id,
+                            approval_id,
+                            environment_id,
+                            command,
+                            cwd: workdir.clone(),
+                            reason: None,
+                            network_approval_context: None,
+                            proposed_execpolicy_amendment: None,
+                            additional_permissions,
+                            available_decisions: Some(vec![
+                                ReviewDecision::Approved,
+                                ReviewDecision::Abort,
+                            ]),
+                        },
                     )
                     .await;
                 PromptDecision {

@@ -5202,6 +5202,10 @@
       ],
       "description": "OTEL configuration."
     },
+    "permission_prompt_tool": {
+      "description": "Optional MCP tool identifier (`mcp__server__tool`) used to prompt for approval decisions instead of the built-in approval UI.",
+      "type": "string"
+    },
     "permissions": {
       "allOf": [
         {

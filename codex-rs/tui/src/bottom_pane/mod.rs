@@ -1020,6 +1020,13 @@ impl BottomPane {
         }
     }
 
+    pub(crate) fn restart_status_timer(&mut self) {
+        if let Some(status) = self.status.as_mut() {
+            status.reset_timer();
+            self.request_redraw();
+        }
+    }
+
     pub(crate) fn set_queue_submissions(&mut self, queue_submissions: bool) {
         self.composer.set_queue_submissions(queue_submissions);
     }

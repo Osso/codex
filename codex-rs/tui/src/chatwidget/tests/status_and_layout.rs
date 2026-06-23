@@ -432,7 +432,6 @@ async fn configured_pet_load_is_deferred_until_after_construction() {
         status_line_invalid_items_warned: Arc::new(AtomicBool::new(false)),
         terminal_title_invalid_items_warned: Arc::new(AtomicBool::new(false)),
         session_telemetry,
-        
     };
 
     let chat = ChatWidget::new_with_app_event(init);
@@ -2881,7 +2880,7 @@ async fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals()
         }
     }
     let final_separator = final_separator.expect("expected final separator with runtime metrics");
-    assert!(final_separator.contains("TTFT: 200ms (iapi)"));
+    assert!(final_separator.contains("TTFT: 80ms (iapi)"));
     assert!(final_separator.contains("TBT: 50ms (service)"));
 }
 

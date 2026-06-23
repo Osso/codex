@@ -8,6 +8,12 @@ use std::collections::BTreeSet;
 
 use codex_app_server_protocol::McpServerStartupState;
 use codex_app_server_protocol::McpServerStatusUpdatedNotification;
+#[cfg(test)]
+use codex_protocol::protocol::McpStartupCompleteEvent;
+#[cfg(test)]
+use codex_protocol::protocol::McpStartupStatus as CoreMcpStartupStatus;
+#[cfg(test)]
+use codex_protocol::protocol::McpStartupUpdateEvent;
 
 use super::ChatWidget;
 
@@ -38,6 +44,7 @@ impl ChatWidget {
         status: McpStartupStatus,
         complete_when_settled: bool,
     ) {
+        let had_active_startup_round = self.mcp_startup_status.is_some();
         let mut activated_pending_round = false;
         let startup_status = if self.mcp_startup_ignore_updates_until_next_start {
             // Ignore-mode buffers the next plausible round so stale post-finish
@@ -104,6 +111,9 @@ impl ChatWidget {
         }
         self.mcp_startup_status = Some(startup_status);
         self.update_task_running_state();
+        if !had_active_startup_round || activated_pending_round {
+            self.bottom_pane.restart_status_timer();
+        }
 
         // App-server-backed startup completes when every expected server has
         // reported a non-Starting status. Lag handling can force an earlier
@@ -278,5 +288,26 @@ impl ChatWidget {
             status,
             /*complete_when_settled*/ true,
         );
+    }
+
+    #[cfg(test)]
+    pub(super) fn on_core_mcp_startup_update(&mut self, event: McpStartupUpdateEvent) {
+        let status = match event.status {
+            CoreMcpStartupStatus::Starting => McpStartupStatus::Starting,
+            CoreMcpStartupStatus::Ready => McpStartupStatus::Ready,
+            CoreMcpStartupStatus::Failed { error } => McpStartupStatus::Failed { error },
+            CoreMcpStartupStatus::Cancelled => McpStartupStatus::Cancelled,
+        };
+        self.update_mcp_startup_status(event.server, status, /*complete_when_settled*/ false);
+    }
+
+    #[cfg(test)]
+    pub(super) fn on_core_mcp_startup_complete(&mut self, event: McpStartupCompleteEvent) {
+        let failed = event
+            .failed
+            .into_iter()
+            .map(|failure| failure.server)
+            .collect();
+        self.finish_mcp_startup(failed, event.cancelled);
     }
 }

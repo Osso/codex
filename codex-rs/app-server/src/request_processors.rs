@@ -310,6 +310,7 @@ use codex_core::config::ConfigOverrides;
 use codex_core::config::NetworkProxyAuditMetadata;
 use codex_core::config::edit::ConfigEdit;
 use codex_core::config::edit::ConfigEditsBuilder;
+use codex_core::config::windows_sandbox_level_from_config;
 use codex_core::connectors::AccessibleConnectorsStatus;
 use codex_core::exec::ExecCapturePolicy;
 use codex_core::exec::ExecExpiration;
@@ -318,7 +319,6 @@ use codex_core::exec_env::create_env;
 use codex_core::path_utils;
 #[cfg(test)]
 use codex_core::read_head_for_summary;
-use codex_core::config::windows_sandbox_level_from_config;
 use codex_core::sandboxing::SandboxPermissions;
 use codex_core_plugins::PluginInstallError as CorePluginInstallError;
 use codex_core_plugins::PluginInstallRequest;

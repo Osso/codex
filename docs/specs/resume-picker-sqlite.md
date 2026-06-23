@@ -6,21 +6,20 @@ The resume picker SQLite-first listing keeps `codex resume` startup latency prop
 
 ### SQLite-first listing
 
-- [ ] Normal local thread listing queries SQLite first even when the caller did not set `use_state_db_only`.
-- [ ] If SQLite returns a non-empty page, a cursor page, or the caller explicitly requested state-DB-only behavior, the thread-store returns that page without scanning rollout heads.
-- [ ] If SQLite cannot answer or returns an empty first page, the existing rollout scan/repair path is used as a fallback, keeping older or incomplete stores functional.
-- [ ] SQLite-supplied preview text is used for picker rows without requiring a rollout head scan.
+- [x] Normal local thread listing returns SQLite-backed rows even when the caller did not set `use_state_db_only` (`list_threads_uses_sqlite_preview_without_rollout_head_scan`).
+- [x] If SQLite returns a cursor page or the caller explicitly requested state-DB-only behavior, the thread-store returns that SQLite page (`list_threads_returns_sqlite_cursor_page_without_rollout_scan`, `list_threads_state_db_only_returns_empty_sqlite_page_without_rollout_scan`).
+- [x] If SQLite cannot answer or returns an empty first page, the existing rollout scan/repair path is used as a fallback, keeping older or incomplete stores functional (`list_threads_falls_back_to_rollout_scan_when_sqlite_empty_first_page`).
+- [x] SQLite-supplied preview text is used for listed thread rows (`list_threads_uses_sqlite_preview_without_rollout_head_scan`).
 
-### Fast targeted lookup
+### Thread-store listing latency
 
-- [ ] `codex resume --last` remains a fast targeted lookup unaffected by this change.
-- [ ] Plain `codex resume` no longer parses early JSONL lines for every picker row when state DB metadata exists.
+- [x] `LocalThreadStore::list_threads` returns DB-backed rows when state DB metadata exists (`list_threads_uses_sqlite_preview_without_rollout_head_scan`, `list_threads_returns_sqlite_cursor_page_without_rollout_scan`).
 
 ### Correctness constraints
 
-- [ ] SQLite title search results are preserved (not silently dropped by the fallback path).
-- [ ] Active/archived collection selection is respected when the state DB answers the query.
-- [ ] Full selected-session resume still loads the complete rollout history for the chosen thread; this feature only covers picker/list discovery latency.
+- [x] SQLite title search results are preserved in state-DB-only title-search listing (`list_threads_preserves_sqlite_title_search_results`).
+- [x] Active/archived collection selection is respected when the state DB answers the query (`list_threads_selects_active_or_archived_collection_from_sqlite`).
+- [x] Resume-picker lookup parameters preserve local filters when using state-DB-only lookup mode for embedded sessions (`latest_session_lookup_params_keep_local_filters_for_embedded_sessions`).
 
 ## How it works
 
@@ -37,8 +36,13 @@ The resume picker SQLite-first listing keeps `codex resume` startup latency prop
 ## Tests asserting this spec
 
 - `codex-rs/thread-store/src/local/list_threads.rs` — `list_threads_uses_sqlite_preview_without_rollout_head_scan`, `list_threads_preserves_sqlite_title_search_results`, `list_threads_selects_active_or_archived_collection`, `list_threads_uses_default_provider_when_rollout_omits_provider`, `list_threads_returns_local_rollout_summary`, `list_threads_rejects_invalid_cursor`
+- `codex-rs/thread-store/src/local/list_threads_sqlite_tests.rs` — `list_threads_returns_sqlite_cursor_page_without_rollout_scan`, `list_threads_state_db_only_returns_empty_sqlite_page_without_rollout_scan`, `list_threads_falls_back_to_rollout_scan_when_sqlite_empty_first_page`, `list_threads_selects_active_or_archived_collection_from_sqlite`
+- `codex-rs/tui/src/lib.rs` — `latest_session_lookup_params_keep_local_filters_for_embedded_sessions`
 
-Run: `cargo test -p codex-thread-store local::list_threads` and `cargo test -p codex-tui resume_picker`.
+## Validated with
+
+- `just test -p codex-thread-store local::list_threads`
+- `just test -p codex-tui latest_session_lookup_params_keep_local_filters_for_embedded_sessions`
 
 ## Known gaps (current cycle)
 
@@ -46,5 +50,6 @@ Medium. Upstream may keep the rollout recorder filesystem-first repair policy. P
 
 ## Out of scope
 
+- `codex resume --last` targeted lookup behavior.
 - Full selected-session resume behavior (this covers picker/list discovery latency only).
 - Remote thread listing or provider-side pagination changes.

@@ -6,7 +6,53 @@
 
 use super::*;
 
+fn format_agent_list_row(thread_id: ThreadId, entry: &AgentPickerThreadEntry) -> String {
+    let path = entry
+        .agent_path
+        .as_deref()
+        .filter(|path| !path.trim().is_empty())
+        .unwrap_or("<no-path>");
+    let display_name = format_agent_picker_item_name(
+        entry.agent_nickname.as_deref(),
+        entry.agent_role.as_deref(),
+        /*is_primary*/ false,
+    );
+    let status = if entry.is_closed {
+        "closed"
+    } else if entry.is_running {
+        "running"
+    } else {
+        "idle"
+    };
+
+    format!("  {path}  {display_name}  {status}  last task: unavailable ({thread_id})")
+}
+
 impl App {
+    pub(super) fn show_agents_list(&mut self, non_final_only: bool) {
+        let rows = self.agent_list_lines(non_final_only);
+        if rows.len() == 1 {
+            self.chat_widget.add_info_message(
+                "No agents available yet.".to_string(),
+                Some("Spawn a subagent before running /agents.".to_string()),
+            );
+            return;
+        }
+
+        self.chat_widget.add_plain_history_lines(rows);
+    }
+
+    fn agent_list_lines(&self, non_final_only: bool) -> Vec<Line<'static>> {
+        let mut lines = vec![Line::from("Known agents")];
+        for (thread_id, entry) in self.agent_navigation.ordered_threads() {
+            if non_final_only && (entry.is_closed || !entry.is_running) {
+                continue;
+            }
+            lines.push(Line::from(format_agent_list_row(thread_id, entry)));
+        }
+        lines
+    }
+
     pub(super) async fn open_agent_picker(&mut self, app_server: &mut AppServerSession) {
         self.backfill_loaded_subagent_threads(app_server).await;
         // V2 subagents are identified by canonical paths observed from activity events or loaded
