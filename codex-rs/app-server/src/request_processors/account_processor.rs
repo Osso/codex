@@ -1,5 +1,7 @@
 use super::*;
 
+mod rate_limit_resets;
+
 // Duration before a browser ChatGPT login attempt is abandoned.
 const LOGIN_CHATGPT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 #[cfg(debug_assertions)]
@@ -834,10 +836,9 @@ impl AccountRequestProcessor {
     async fn get_account_rate_limits_response(
         &self,
     ) -> Result<GetAccountRateLimitsResponse, JSONRPCErrorError> {
-        self.fetch_account_rate_limits()
-            .await
-            .map(
-                |(rate_limits, rate_limits_by_limit_id)| GetAccountRateLimitsResponse {
+        self.fetch_account_rate_limits().await.map(
+            |(rate_limits, rate_limits_by_limit_id, rate_limit_reset_credits)| {
+                GetAccountRateLimitsResponse {
                     rate_limits: rate_limits.into(),
                     rate_limits_by_limit_id: Some(
                         rate_limits_by_limit_id
@@ -845,8 +846,10 @@ impl AccountRequestProcessor {
                             .map(|(limit_id, snapshot)| (limit_id, snapshot.into()))
                             .collect(),
                     ),
-                },
-            )
+                    rate_limit_reset_credits,
+                }
+            },
+        )
     }
 
     async fn send_add_credits_nudge_email_response(
@@ -904,6 +907,7 @@ impl AccountRequestProcessor {
         (
             CoreRateLimitSnapshot,
             HashMap<String, CoreRateLimitSnapshot>,
+            Option<RateLimitResetCreditsSummary>,
         ),
         JSONRPCErrorError,
     > {
@@ -922,10 +926,11 @@ impl AccountRequestProcessor {
         let client = BackendClient::from_auth(self.config.chatgpt_base_url.clone(), &auth)
             .map_err(|err| internal_error(format!("failed to construct backend client: {err}")))?;
 
-        let snapshots = client
-            .get_rate_limits_many()
+        let response = client
+            .get_rate_limits_with_reset_credits()
             .await
             .map_err(|err| internal_error(format!("failed to fetch codex rate limits: {err}")))?;
+        let snapshots = response.rate_limits;
         if snapshots.is_empty() {
             return Err(internal_error(
                 "failed to fetch codex rate limits: no snapshots returned",
@@ -950,6 +955,13 @@ impl AccountRequestProcessor {
             .cloned()
             .unwrap_or_else(|| snapshots[0].clone());
 
-        Ok((primary, rate_limits_by_limit_id))
+        let reset_credits =
+            response
+                .rate_limit_reset_credits
+                .map(|summary| RateLimitResetCreditsSummary {
+                    available_count: summary.available_count,
+                });
+
+        Ok((primary, rate_limits_by_limit_id, reset_credits))
     }
 }

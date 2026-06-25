@@ -1224,6 +1224,11 @@ impl MessageProcessor {
             ClientRequest::GetAccountRateLimits { .. } => {
                 self.account_processor.get_account_rate_limits().await
             }
+            ClientRequest::ConsumeAccountRateLimitResetCredit { params, .. } => {
+                self.account_processor
+                    .consume_account_rate_limit_reset_credit(params)
+                    .await
+            }
             ClientRequest::SendAddCreditsNudgeEmail { params, .. } => {
                 self.account_processor
                     .send_add_credits_nudge_email(params)

@@ -682,7 +682,17 @@ impl App {
                     .finish_add_credits_nudge_email_request(result);
             }
             AppEvent::RateLimitsLoaded { origin, result } => match result {
-                Ok(snapshots) => {
+                Ok(response) => {
+                    self.chat_widget
+                        .update_rate_limit_reset_credits(response.rate_limit_reset_credits.clone());
+                    self.chat_widget
+                        .finish_rate_limit_reset_credits_loaded(Ok(response
+                            .rate_limit_reset_credits
+                            .clone()
+                            .unwrap_or(codex_app_server_protocol::RateLimitResetCreditsSummary {
+                                available_count: 0,
+                            })));
+                    let snapshots = app_server_rate_limit_snapshots(response);
                     for snapshot in snapshots {
                         self.chat_widget.on_rate_limit_snapshot(Some(snapshot));
                     }
@@ -698,12 +708,36 @@ impl App {
                 }
                 Err(err) => {
                     tracing::warn!("account/rateLimits/read failed during TUI refresh: {err}");
+                    self.chat_widget
+                        .finish_rate_limit_reset_credits_loaded(Err(err));
                     if let RateLimitRefreshOrigin::StatusCommand { request_id } = origin {
                         self.chat_widget
                             .finish_status_rate_limit_refresh(request_id);
                     }
                 }
             },
+            AppEvent::OpenRateLimitResetCredits => {
+                self.chat_widget.show_rate_limit_reset_loading_popup();
+                self.refresh_rate_limits(app_server, RateLimitRefreshOrigin::StartupPrefetch);
+            }
+            AppEvent::ConsumeRateLimitResetCredit { idempotency_key } => {
+                let request_id = self.chat_widget.show_rate_limit_reset_consuming_popup();
+                self.consume_rate_limit_reset_credit(app_server, request_id, idempotency_key);
+            }
+            AppEvent::RateLimitResetCreditConsumed {
+                request_id,
+                idempotency_key,
+                result,
+            } => {
+                let reset_succeeded = self.chat_widget.finish_rate_limit_reset_consume(
+                    request_id,
+                    idempotency_key,
+                    result,
+                );
+                if reset_succeeded {
+                    self.refresh_rate_limits(app_server, RateLimitRefreshOrigin::StartupPrefetch);
+                }
+            }
             AppEvent::UpdateReasoningEffort(effort) => {
                 self.on_update_reasoning_effort(effort);
             }

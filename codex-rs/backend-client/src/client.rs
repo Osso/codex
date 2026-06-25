@@ -1,8 +1,11 @@
 use crate::types::CodeTaskDetailsResponse;
 use crate::types::ConfigFileResponse;
+use crate::types::ConsumeRateLimitResetCreditResponse;
 use crate::types::PaginatedListTaskListItem;
 use crate::types::RateLimitReachedKind as BackendRateLimitReachedKind;
 use crate::types::RateLimitStatusPayload;
+use crate::types::RateLimitStatusWithResetCredits;
+use crate::types::RateLimitsWithResetCredits;
 use crate::types::TurnAttemptsSiblingTurnsResponse;
 use anyhow::Result;
 use codex_api::SharedAuthProvider;
@@ -93,6 +96,11 @@ pub enum AddCreditsNudgeCreditType {
 #[derive(Serialize)]
 struct SendAddCreditsNudgeEmailRequest {
     credit_type: AddCreditsNudgeCreditType,
+}
+
+#[derive(Serialize)]
+struct ConsumeRateLimitResetCreditRequest<'a> {
+    redeem_request_id: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,14 +299,33 @@ impl Client {
     }
 
     pub async fn get_rate_limits_many(&self) -> Result<Vec<RateLimitSnapshot>> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!("{}/api/codex/usage", self.base_url),
-            PathStyle::ChatGptApi => format!("{}/wham/usage", self.base_url),
-        };
+        Ok(self.get_rate_limits_with_reset_credits().await?.rate_limits)
+    }
+
+    pub async fn get_rate_limits_with_reset_credits(&self) -> Result<RateLimitsWithResetCredits> {
+        let url = self.rate_limit_status_url();
         let req = self.http.get(&url).headers(self.headers());
         let (body, ct) = self.exec_request(req, "GET", &url).await?;
-        let payload: RateLimitStatusPayload = self.decode_json(&url, &ct, &body)?;
-        Ok(Self::rate_limit_snapshots_from_payload(payload))
+        let payload: RateLimitStatusWithResetCredits = self.decode_json(&url, &ct, &body)?;
+        Ok(RateLimitsWithResetCredits {
+            rate_limits: Self::rate_limit_snapshots_from_payload(payload.rate_limits),
+            rate_limit_reset_credits: payload.rate_limit_reset_credits,
+        })
+    }
+
+    pub async fn consume_rate_limit_reset_credit(
+        &self,
+        redeem_request_id: &str,
+    ) -> Result<ConsumeRateLimitResetCreditResponse> {
+        let url = self.consume_rate_limit_reset_credit_url();
+        let req = self
+            .http
+            .post(&url)
+            .headers(self.headers())
+            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+            .json(&ConsumeRateLimitResetCreditRequest { redeem_request_id });
+        let (body, ct) = self.exec_request(req, "POST", &url).await?;
+        self.decode_json(&url, &ct, &body)
     }
 
     pub async fn send_add_credits_nudge_email(
@@ -539,6 +566,25 @@ impl Client {
         }
     }
 
+    fn rate_limit_status_url(&self) -> String {
+        match self.path_style {
+            PathStyle::CodexApi => format!("{}/api/codex/usage", self.base_url),
+            PathStyle::ChatGptApi => format!("{}/wham/usage", self.base_url),
+        }
+    }
+
+    fn consume_rate_limit_reset_credit_url(&self) -> String {
+        match self.path_style {
+            PathStyle::CodexApi => format!(
+                "{}/api/codex/rate-limit-reset-credits/consume",
+                self.base_url
+            ),
+            PathStyle::ChatGptApi => {
+                format!("{}/wham/rate-limit-reset-credits/consume", self.base_url)
+            }
+        }
+    }
+
     fn map_rate_limit_window(
         window: Option<Option<Box<crate::types::RateLimitWindowSnapshot>>>,
     ) -> Option<RateLimitWindow> {
@@ -602,10 +648,68 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::ConsumeRateLimitResetCreditCode;
+    use crate::types::RateLimitResetCreditsSummary;
     use codex_backend_openapi_models::models::AdditionalRateLimitDetails;
     use codex_backend_openapi_models::models::RateLimitReachedKind;
     use codex_backend_openapi_models::models::RateLimitReachedType as BackendRateLimitReachedType;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn rate_limit_reset_contract_uses_expected_paths_and_payloads() {
+        assert_eq!(
+            test_client("https://example.test", PathStyle::CodexApi).rate_limit_status_url(),
+            "https://example.test/api/codex/usage"
+        );
+        assert_eq!(
+            test_client("https://example.test", PathStyle::CodexApi)
+                .consume_rate_limit_reset_credit_url(),
+            "https://example.test/api/codex/rate-limit-reset-credits/consume"
+        );
+        assert_eq!(
+            test_client("https://chatgpt.com/backend-api", PathStyle::ChatGptApi)
+                .rate_limit_status_url(),
+            "https://chatgpt.com/backend-api/wham/usage"
+        );
+        assert_eq!(
+            test_client("https://chatgpt.com/backend-api", PathStyle::ChatGptApi)
+                .consume_rate_limit_reset_credit_url(),
+            "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
+        );
+
+        assert_eq!(
+            serde_json::to_value(ConsumeRateLimitResetCreditRequest {
+                redeem_request_id: "redeem-123",
+            })
+            .unwrap(),
+            serde_json::json!({ "redeem_request_id": "redeem-123" })
+        );
+
+        let status: RateLimitStatusWithResetCredits = serde_json::from_value(serde_json::json!({
+            "plan_type": "plus",
+            "rate_limit_reset_credits": { "available_count": 3 }
+        }))
+        .unwrap();
+        assert_eq!(
+            status.rate_limit_reset_credits,
+            Some(RateLimitResetCreditsSummary { available_count: 3 })
+        );
+
+        let response: ConsumeRateLimitResetCreditResponse =
+            serde_json::from_value(serde_json::json!({
+                "code": "reset",
+                "credit": { "id": "ignored-by-cli" },
+                "windows_reset": 2
+            }))
+            .unwrap();
+        assert_eq!(
+            response,
+            ConsumeRateLimitResetCreditResponse {
+                code: ConsumeRateLimitResetCreditCode::Reset,
+                windows_reset: 2,
+            }
+        );
+    }
 
     #[test]
     fn map_plan_type_supports_usage_based_business_variants() {
@@ -861,5 +965,17 @@ mod tests {
             .unwrap(),
             serde_json::json!({ "credit_type": "usage_limit" })
         );
+    }
+
+    fn test_client(base_url: &str, path_style: PathStyle) -> Client {
+        Client {
+            base_url: base_url.to_string(),
+            http: reqwest::Client::new(),
+            auth_provider: codex_model_provider::unauthenticated_auth_provider(),
+            user_agent: None,
+            chatgpt_account_id: None,
+            chatgpt_account_is_fedramp: false,
+            path_style,
+        }
     }
 }

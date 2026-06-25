@@ -461,6 +461,9 @@ impl ChatWidget {
                     );
                 }
             }
+            SlashCommand::Usage => {
+                self.open_usage_menu();
+            }
             SlashCommand::Ide => {
                 self.handle_ide_command();
             }
@@ -997,6 +1000,7 @@ impl ChatWidget {
         match cmd {
             SlashCommand::Ide
             | SlashCommand::Status
+            | SlashCommand::Usage
             | SlashCommand::DebugConfig
             | SlashCommand::Ps
             | SlashCommand::Stop

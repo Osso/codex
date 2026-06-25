@@ -73,6 +73,26 @@ impl App {
         });
     }
 
+    pub(super) fn consume_rate_limit_reset_credit(
+        &mut self,
+        app_server: &AppServerSession,
+        request_id: u64,
+        idempotency_key: String,
+    ) {
+        let request_handle = app_server.request_handle();
+        let app_event_tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let result = consume_rate_limit_reset_credit_request(request_handle, &idempotency_key)
+                .await
+                .map_err(|err| err.to_string());
+            app_event_tx.send(AppEvent::RateLimitResetCreditConsumed {
+                request_id,
+                idempotency_key,
+                result,
+            });
+        });
+    }
+
     /// Starts the initial skills refresh without delaying the first interactive frame.
     ///
     /// Startup only needs skill metadata to populate skill mentions and the skills UI; the prompt can be
@@ -464,7 +484,7 @@ pub(super) async fn fetch_all_mcp_server_statuses(
 
 pub(super) async fn fetch_account_rate_limits(
     request_handle: AppServerRequestHandle,
-) -> Result<Vec<RateLimitSnapshot>> {
+) -> Result<GetAccountRateLimitsResponse> {
     let request_id = RequestId::String(format!("account-rate-limits-{}", Uuid::new_v4()));
     let response: GetAccountRateLimitsResponse = request_handle
         .request_typed(ClientRequest::GetAccountRateLimits {
@@ -474,7 +494,24 @@ pub(super) async fn fetch_account_rate_limits(
         .await
         .wrap_err("account/rateLimits/read failed in TUI")?;
 
-    Ok(app_server_rate_limit_snapshots(response))
+    Ok(response)
+}
+
+pub(super) async fn consume_rate_limit_reset_credit_request(
+    request_handle: AppServerRequestHandle,
+    idempotency_key: &str,
+) -> Result<codex_app_server_protocol::ConsumeAccountRateLimitResetCreditResponse> {
+    let request_id = RequestId::String(format!("rate-limit-reset-{}", Uuid::new_v4()));
+    let response = request_handle
+        .request_typed(ClientRequest::ConsumeAccountRateLimitResetCredit {
+            request_id,
+            params: codex_app_server_protocol::ConsumeAccountRateLimitResetCreditParams {
+                idempotency_key: idempotency_key.to_string(),
+            },
+        })
+        .await
+        .wrap_err("account/rateLimitResetCredit/consume failed in TUI")?;
+    Ok(response)
 }
 
 pub(super) async fn send_add_credits_nudge_email(

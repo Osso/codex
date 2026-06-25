@@ -49,6 +49,7 @@ pub enum SlashCommand {
     Diff,
     Mention,
     Status,
+    Usage,
     DebugConfig,
     Title,
     Statusline,
@@ -99,6 +100,7 @@ impl SlashCommand {
             SlashCommand::Skills => "use skills to improve how Codex performs specific tasks",
             SlashCommand::Hooks => "view and manage lifecycle hooks",
             SlashCommand::Status => "show current session configuration and token usage",
+            SlashCommand::Usage => "view account usage or use a rate-limit reset",
             SlashCommand::Approvals => "choose how approval requests are handled",
             SlashCommand::Sandbox => "choose what Codex is allowed to access",
             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
@@ -171,6 +173,7 @@ impl SlashCommand {
                 | SlashCommand::Diff
                 | SlashCommand::Mention
                 | SlashCommand::Status
+                | SlashCommand::Usage
                 | SlashCommand::Ide
         )
     }
@@ -207,6 +210,7 @@ impl SlashCommand {
             | SlashCommand::Skills
             | SlashCommand::Hooks
             | SlashCommand::Status
+            | SlashCommand::Usage
             | SlashCommand::DebugConfig
             | SlashCommand::Ide
             | SlashCommand::Ps

@@ -2249,6 +2249,41 @@ async fn raw_slash_command_reports_usage_for_invalid_arg() {
 }
 
 #[tokio::test]
+async fn usage_command_opens_rate_limit_reset_menu() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    set_chatgpt_auth(&mut chat);
+    chat.update_rate_limit_reset_credits(Some(RateLimitResetCreditsSummary { available_count: 2 }));
+
+    chat.dispatch_command(SlashCommand::Usage);
+
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
+    assert!(popup.contains("Usage"));
+    assert!(popup.contains("Redeem rate-limit reset"));
+    assert!(popup.contains("You have 2 rate-limit resets available."));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_matches!(rx.try_recv(), Ok(AppEvent::OpenRateLimitResetCredits));
+}
+
+#[tokio::test]
+async fn rate_limit_reset_retry_reuses_idempotency_key() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let request_id = chat.show_rate_limit_reset_consuming_popup();
+    assert!(!chat.finish_rate_limit_reset_consume(
+        request_id,
+        "stable-redeem-id".to_string(),
+        Err("response lost".to_string()),
+    ));
+
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::ConsumeRateLimitResetCredit { idempotency_key })
+            if idempotency_key == "stable-redeem-id"
+    );
+}
+
+#[tokio::test]
 async fn compact_queues_user_messages_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
