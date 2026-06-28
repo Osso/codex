@@ -138,15 +138,24 @@ pub struct ThreadListConfig<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cursor {
     ts: OffsetDateTime,
+    has_name: Option<bool>,
 }
 
 impl Cursor {
     fn new(ts: OffsetDateTime) -> Self {
-        Self { ts }
+        Self { ts, has_name: None }
+    }
+
+    fn new_with_name_state(ts: OffsetDateTime, has_name: Option<bool>) -> Self {
+        Self { ts, has_name }
     }
 
     pub(crate) fn timestamp(&self) -> OffsetDateTime {
         self.ts
+    }
+
+    pub(crate) fn has_name(&self) -> Option<bool> {
+        self.has_name
     }
 }
 
@@ -287,7 +296,12 @@ impl serde::Serialize for Cursor {
             .ts
             .format(&Rfc3339)
             .map_err(|e| serde::ser::Error::custom(format!("format error: {e}")))?;
-        serializer.serialize_str(&ts_str)
+        match self.has_name {
+            Some(has_name) => {
+                serializer.serialize_str(&format!("name:{}|{ts_str}", u8::from(has_name)))
+            }
+            None => serializer.serialize_str(&ts_str),
+        }
     }
 }
 
@@ -308,7 +322,7 @@ impl From<codex_state::Anchor> for Cursor {
             .timestamp_nanos_opt()
             .and_then(|nanos| OffsetDateTime::from_unix_timestamp_nanos(nanos as i128).ok())
             .unwrap_or(OffsetDateTime::UNIX_EPOCH);
-        Self::new(ts)
+        Self::new_with_name_state(ts, anchor.has_name)
     }
 }
 
@@ -702,21 +716,31 @@ async fn traverse_flat_paths_updated(
     })
 }
 
-/// Pagination cursor token format: an RFC3339 timestamp.
+/// Pagination cursor token format: an RFC3339 timestamp, optionally prefixed by named state.
 pub fn parse_cursor(token: &str) -> Option<Cursor> {
-    if token.contains('|') {
-        return None;
+    let (has_name, timestamp) = parse_cursor_name_prefix(token)?;
+    let ts = OffsetDateTime::parse(timestamp, &Rfc3339)
+        .ok()
+        .or_else(|| {
+            let format: &[FormatItem] =
+                format_description!("[year]-[month]-[day]T[hour]-[minute]-[second]");
+            PrimitiveDateTime::parse(timestamp, format)
+                .ok()
+                .map(PrimitiveDateTime::assume_utc)
+        })?;
+
+    Some(Cursor::new_with_name_state(ts, has_name))
+}
+
+fn parse_cursor_name_prefix(token: &str) -> Option<(Option<bool>, &str)> {
+    let Some((prefix, timestamp)) = token.split_once('|') else {
+        return Some((None, token));
+    };
+    match prefix {
+        "name:0" => Some((Some(false), timestamp)),
+        "name:1" => Some((Some(true), timestamp)),
+        _ => None,
     }
-
-    let ts = OffsetDateTime::parse(token, &Rfc3339).ok().or_else(|| {
-        let format: &[FormatItem] =
-            format_description!("[year]-[month]-[day]T[hour]-[minute]-[second]");
-        PrimitiveDateTime::parse(token, format)
-            .ok()
-            .map(PrimitiveDateTime::assume_utc)
-    })?;
-
-    Some(Cursor::new(ts))
 }
 
 fn build_next_cursor(items: &[ThreadItem], sort_key: ThreadSortKey) -> Option<Cursor> {
