@@ -176,9 +176,21 @@ pub(super) fn permission_profile_to_metadata_value(
     }
 }
 
+pub(super) fn explicit_thread_metadata_name(metadata: &ThreadMetadata) -> Option<String> {
+    metadata
+        .name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| distinct_thread_metadata_title(metadata))
+}
+
 pub(super) fn distinct_thread_metadata_title(metadata: &ThreadMetadata) -> Option<String> {
     let title = metadata.title.trim();
-    if title.is_empty() || metadata.first_user_message.as_deref().map(str::trim) == Some(title) {
+    let matches_first_user_message =
+        metadata.first_user_message.as_deref().map(str::trim) == Some(title);
+    let matches_preview = metadata.preview.as_deref().map(str::trim) == Some(title);
+    if title.is_empty() || matches_first_user_message || matches_preview {
         None
     } else {
         Some(title.to_string())

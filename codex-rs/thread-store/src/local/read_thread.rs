@@ -13,7 +13,7 @@ use codex_rollout::read_thread_item_from_rollout;
 use codex_state::ThreadMetadata;
 
 use super::LocalThreadStore;
-use super::helpers::distinct_thread_metadata_title;
+use super::helpers::explicit_thread_metadata_name;
 use super::helpers::git_info_from_parts;
 use super::helpers::permission_profile_from_metadata_value;
 use super::helpers::rollout_path_is_archived;
@@ -126,6 +126,9 @@ pub(super) async fn read_thread_by_rollout_path(
             ),
             None => (None, None, None),
         };
+        if let Some(name) = explicit_thread_metadata_name(&metadata) {
+            thread.name = Some(name);
+        }
         thread.git_info = git_info_from_parts(
             metadata.git_sha.or(fallback_sha),
             metadata.git_branch.or(fallback_branch),
@@ -303,8 +306,8 @@ async fn stored_thread_from_sqlite_metadata(
     store: &LocalThreadStore,
     metadata: ThreadMetadata,
 ) -> StoredThread {
-    let name = match distinct_thread_metadata_title(&metadata) {
-        Some(title) => Some(title),
+    let name = match explicit_thread_metadata_name(&metadata) {
+        Some(name) => Some(name),
         None => find_thread_name_by_id(store.config.codex_home.as_path(), &metadata.id)
             .await
             .ok()

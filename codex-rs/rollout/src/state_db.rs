@@ -293,6 +293,7 @@ fn cursor_to_anchor(cursor: Option<&Cursor>) -> Option<codex_state::Anchor> {
     Some(codex_state::Anchor {
         ts,
         id: cursor.thread_id(),
+        has_name: cursor.has_name(),
     })
 }
 

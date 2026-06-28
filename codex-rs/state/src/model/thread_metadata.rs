@@ -34,6 +34,8 @@ pub enum SortDirection {
 pub struct Anchor {
     /// The timestamp component of the anchor.
     pub ts: DateTime<Utc>,
+    /// Whether the anchor row had an explicit session name.
+    pub has_name: Option<bool>,
     /// The thread ID component used to disambiguate equal recency timestamps.
     pub id: Option<ThreadId>,
 }
@@ -95,6 +97,8 @@ pub struct ThreadMetadata {
     pub cli_version: String,
     /// A best-effort thread title.
     pub title: String,
+    /// Explicit user-facing thread name.
+    pub name: Option<String>,
     /// Best available user-facing preview for discovery and list display.
     pub preview: Option<String>,
     /// The sandbox policy (stringified enum).
@@ -226,6 +230,7 @@ impl ThreadMetadataBuilder {
             cwd: self.cwd.clone(),
             cli_version: self.cli_version.clone().unwrap_or_default(),
             title: String::new(),
+            name: None,
             preview: None,
             sandbox_policy,
             approval_mode,
@@ -313,6 +318,9 @@ impl ThreadMetadata {
         if self.title != other.title {
             diffs.push("title");
         }
+        if self.name != other.name {
+            diffs.push("name");
+        }
         if self.preview != other.preview {
             diffs.push("preview");
         }
@@ -366,6 +374,7 @@ pub(crate) struct ThreadRow {
     cwd: String,
     cli_version: String,
     title: String,
+    name: Option<String>,
     preview: String,
     sandbox_policy: String,
     approval_mode: String,
@@ -396,6 +405,7 @@ impl ThreadRow {
             cwd: row.try_get("cwd")?,
             cli_version: row.try_get("cli_version")?,
             title: row.try_get("title")?,
+            name: row.try_get("name")?,
             preview: row.try_get("preview")?,
             sandbox_policy: row.try_get("sandbox_policy")?,
             approval_mode: row.try_get("approval_mode")?,
@@ -430,6 +440,7 @@ impl TryFrom<ThreadRow> for ThreadMetadata {
             cwd,
             cli_version,
             title,
+            name,
             preview,
             sandbox_policy,
             approval_mode,
@@ -462,6 +473,7 @@ impl TryFrom<ThreadRow> for ThreadMetadata {
             cwd: PathBuf::from(cwd),
             cli_version,
             title,
+            name: name.filter(|name| !name.trim().is_empty()),
             preview: (!preview.is_empty()).then_some(preview),
             sandbox_policy,
             approval_mode,
@@ -483,6 +495,11 @@ pub(crate) fn anchor_from_item(item: &ThreadMetadata, sort_key: SortKey) -> Opti
     };
     Some(Anchor {
         ts,
+        has_name: Some(
+            item.name
+                .as_ref()
+                .is_some_and(|name| !name.trim().is_empty()),
+        ),
         id: (sort_key == SortKey::RecencyAt).then_some(item.id),
     })
 }
@@ -553,6 +570,7 @@ mod tests {
             cwd: "/tmp/workspace".to_string(),
             cli_version: "0.0.0".to_string(),
             title: String::new(),
+            name: None,
             preview: String::new(),
             sandbox_policy: "read-only".to_string(),
             approval_mode: "on-request".to_string(),
@@ -584,6 +602,7 @@ mod tests {
             cwd: PathBuf::from("/tmp/workspace"),
             cli_version: "0.0.0".to_string(),
             title: String::new(),
+            name: None,
             preview: None,
             sandbox_policy: "read-only".to_string(),
             approval_mode: "on-request".to_string(),

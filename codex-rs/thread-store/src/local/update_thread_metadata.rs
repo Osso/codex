@@ -519,7 +519,7 @@ async fn apply_thread_name(
 ) -> ThreadStoreResult<()> {
     if let Some(state_db) = store.state_db().await {
         let updated = state_db
-            .update_thread_title(thread_id, &name)
+            .update_thread_name(thread_id, &name)
             .await
             .map_err(|err| ThreadStoreError::Internal {
                 message: format!("failed to set thread name: {err}"),
@@ -677,6 +677,50 @@ mod tests {
             .await
             .expect("find thread name");
         assert_eq!(latest_name.as_deref(), Some("A sharper name"));
+    }
+
+    #[tokio::test]
+    async fn update_thread_metadata_writes_explicit_name_without_changing_title() {
+        let home = TempDir::new().expect("temp dir");
+        let config = test_config(home.path());
+        let uuid = Uuid::from_u128(331);
+        let thread_id = ThreadId::from_string(&uuid.to_string()).expect("valid thread id");
+        write_session_file(home.path(), "2025-01-03T14-05-00", uuid).expect("session file");
+        let runtime = codex_state::StateRuntime::init(
+            config.sqlite_home.clone(),
+            config.default_model_provider_id.clone(),
+        )
+        .await
+        .expect("state db should initialize");
+        let store = LocalThreadStore::new(config, Some(runtime.clone()));
+
+        store
+            .update_thread_metadata(UpdateThreadMetadataParams {
+                thread_id,
+                patch: ThreadMetadataPatch {
+                    name: Some("Explicit name".to_string()),
+                    ..Default::default()
+                },
+                include_archived: false,
+            })
+            .await
+            .expect("set thread name");
+
+        let metadata = runtime
+            .get_thread(thread_id)
+            .await
+            .expect("thread metadata should load")
+            .expect("thread row should exist");
+        assert_eq!(metadata.title, "Hello from user");
+        let thread = store
+            .read_thread(ReadThreadParams {
+                thread_id,
+                include_archived: false,
+                include_history: false,
+            })
+            .await
+            .expect("thread should read");
+        assert_eq!(thread.name.as_deref(), Some("Explicit name"));
     }
 
     #[tokio::test]

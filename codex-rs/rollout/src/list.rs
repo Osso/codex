@@ -145,15 +145,32 @@ pub struct ThreadListConfig<'a> {
 pub struct Cursor {
     ts: OffsetDateTime,
     id: Option<ThreadId>,
+    has_name: Option<bool>,
 }
 
 impl Cursor {
-    pub(crate) fn new(ts: OffsetDateTime) -> Self {
-        Self { ts, id: None }
+    fn new(ts: OffsetDateTime) -> Self {
+        Self {
+            ts,
+            id: None,
+            has_name: None,
+        }
     }
 
-    pub(crate) fn with_thread_id(ts: OffsetDateTime, id: ThreadId) -> Self {
-        Self { ts, id: Some(id) }
+    fn new_with_name_state(ts: OffsetDateTime, has_name: Option<bool>) -> Self {
+        Self {
+            ts,
+            id: None,
+            has_name,
+        }
+    }
+
+    fn with_thread_id(ts: OffsetDateTime, id: ThreadId) -> Self {
+        Self {
+            ts,
+            id: Some(id),
+            has_name: None,
+        }
     }
 
     pub(crate) fn timestamp(&self) -> OffsetDateTime {
@@ -163,6 +180,10 @@ impl Cursor {
     pub(crate) fn thread_id(&self) -> Option<ThreadId> {
         self.id
     }
+
+    pub(crate) fn has_name(&self) -> Option<bool> {
+        self.has_name
+    }
 }
 
 /// Keeps track of where a paginated listing left off. As the file scan goes newest -> oldest,
@@ -171,6 +192,7 @@ impl Cursor {
 /// pagination.
 struct AnchorState {
     ts: OffsetDateTime,
+    id: Option<Uuid>,
     passed: bool,
 }
 
@@ -179,20 +201,22 @@ impl AnchorState {
         match anchor {
             Some(cursor) => Self {
                 ts: cursor.ts,
+                id: cursor.id.map(Into::into),
                 passed: false,
             },
             None => Self {
                 ts: OffsetDateTime::UNIX_EPOCH,
+                id: None,
                 passed: true,
             },
         }
     }
 
-    fn should_skip(&mut self, ts: OffsetDateTime, _id: Uuid) -> bool {
+    fn should_skip(&mut self, ts: OffsetDateTime, id: Uuid) -> bool {
         if self.passed {
             return false;
         }
-        if ts < self.ts {
+        if ts < self.ts || (ts == self.ts && self.id.is_some_and(|anchor_id| id < anchor_id)) {
             self.passed = true;
             false
         } else {
@@ -295,14 +319,19 @@ impl serde::Serialize for Cursor {
     where
         S: serde::Serializer,
     {
-        let ts_str = self
+        let timestamp = self
             .ts
             .format(&Rfc3339)
             .map_err(|e| serde::ser::Error::custom(format!("format error: {e}")))?;
-        match self.id {
-            Some(id) => serializer.serialize_str(&format!("{ts_str}|{id}")),
-            None => serializer.serialize_str(&ts_str),
-        }
+        let token = match (self.has_name, self.id) {
+            (Some(has_name), Some(id)) => {
+                format!("name:{}|{timestamp}|{id}", u8::from(has_name))
+            }
+            (Some(has_name), None) => format!("name:{}|{timestamp}", u8::from(has_name)),
+            (None, Some(id)) => format!("{timestamp}|{id}"),
+            (None, None) => timestamp,
+        };
+        serializer.serialize_str(&token)
     }
 }
 
@@ -323,7 +352,11 @@ impl From<codex_state::Anchor> for Cursor {
             .timestamp_nanos_opt()
             .and_then(|nanos| OffsetDateTime::from_unix_timestamp_nanos(nanos as i128).ok())
             .unwrap_or(OffsetDateTime::UNIX_EPOCH);
-        Self { ts, id: anchor.id }
+        Self {
+            ts,
+            id: anchor.id,
+            has_name: anchor.has_name,
+        }
     }
 }
 
@@ -717,13 +750,13 @@ async fn traverse_flat_paths_updated(
     })
 }
 
-/// Pagination cursor token format: an RFC3339 timestamp with an optional thread ID tie-breaker.
+/// Pagination cursor token format: an RFC3339 timestamp, optionally prefixed by named state.
 pub fn parse_cursor(token: &str) -> Option<Cursor> {
-    let (timestamp, id) = match token.rsplit_once('|') {
+    let (has_name, remainder) = parse_cursor_name_prefix(token)?;
+    let (timestamp, id) = match remainder.rsplit_once('|') {
         Some((timestamp, id)) => (timestamp, Some(ThreadId::from_string(id).ok()?)),
-        None => (token, None),
+        None => (remainder, None),
     };
-
     let ts = OffsetDateTime::parse(timestamp, &Rfc3339)
         .ok()
         .or_else(|| {
@@ -734,7 +767,18 @@ pub fn parse_cursor(token: &str) -> Option<Cursor> {
                 .map(PrimitiveDateTime::assume_utc)
         })?;
 
-    Some(Cursor { ts, id })
+    Some(Cursor { ts, id, has_name })
+}
+
+fn parse_cursor_name_prefix(token: &str) -> Option<(Option<bool>, &str)> {
+    let Some((prefix, remainder)) = token.split_once('|') else {
+        return Some((None, token));
+    };
+    match prefix {
+        "name:0" => Some((Some(false), remainder)),
+        "name:1" => Some((Some(true), remainder)),
+        _ => Some((None, token)),
+    }
 }
 
 fn build_next_cursor(items: &[ThreadItem], sort_key: ThreadSortKey) -> Option<Cursor> {

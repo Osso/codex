@@ -8,7 +8,7 @@ use codex_rollout::find_thread_names_by_ids;
 use codex_rollout::parse_cursor;
 
 use super::LocalThreadStore;
-use super::helpers::distinct_thread_metadata_title;
+use super::helpers::explicit_thread_metadata_name;
 use super::helpers::set_thread_name_from_title;
 use super::helpers::stored_thread_from_rollout_item;
 use crate::ListThreadsParams;
@@ -104,8 +104,8 @@ async fn load_thread_names(
             let Ok(Some(metadata)) = state_db_ctx.get_thread(thread_id).await else {
                 continue;
             };
-            if let Some(title) = distinct_thread_metadata_title(&metadata) {
-                names.insert(thread_id, title);
+            if let Some(name) = explicit_thread_metadata_name(&metadata) {
+                names.insert(thread_id, name);
             }
         }
     }

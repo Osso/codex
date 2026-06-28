@@ -25,6 +25,7 @@ SELECT
     threads.cwd,
     threads.cli_version,
     threads.title,
+    threads.name,
     threads.preview,
     threads.sandbox_policy,
     threads.approval_mode,
@@ -524,6 +525,7 @@ INSERT INTO threads (
     cwd,
     cli_version,
     title,
+    name,
     preview,
     sandbox_policy,
     approval_mode,
@@ -535,7 +537,7 @@ INSERT INTO threads (
     git_branch,
     git_origin_url,
     memory_mode
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING
             "#,
         )
@@ -568,6 +570,7 @@ ON CONFLICT(id) DO NOTHING
         .bind(metadata.cwd.display().to_string())
         .bind(metadata.cli_version.as_str())
         .bind(metadata.title.as_str())
+        .bind(metadata.name.as_deref())
         .bind(preview)
         .bind(metadata.sandbox_policy.as_str())
         .bind(metadata.approval_mode.as_str())
@@ -599,13 +602,13 @@ ON CONFLICT(id) DO NOTHING
         Ok(result.rows_affected() > 0)
     }
 
-    pub async fn update_thread_title(
+    pub async fn update_thread_name(
         &self,
         thread_id: ThreadId,
-        title: &str,
+        name: &str,
     ) -> anyhow::Result<bool> {
-        let result = sqlx::query("UPDATE threads SET title = ? WHERE id = ?")
-            .bind(title)
+        let result = sqlx::query("UPDATE threads SET name = ? WHERE id = ?")
+            .bind(name)
             .bind(thread_id.to_string())
             .execute(self.pool.as_ref())
             .await?;
@@ -776,6 +779,7 @@ INSERT INTO threads (
     cwd,
     cli_version,
     title,
+    name,
     preview,
     sandbox_policy,
     approval_mode,
@@ -787,7 +791,7 @@ INSERT INTO threads (
     git_branch,
     git_origin_url,
     memory_mode
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     rollout_path = excluded.rollout_path,
     created_at = excluded.created_at,
@@ -807,6 +811,7 @@ ON CONFLICT(id) DO UPDATE SET
     cwd = excluded.cwd,
     cli_version = excluded.cli_version,
     title = excluded.title,
+    name = COALESCE(threads.name, excluded.name),
     preview = COALESCE(NULLIF(excluded.preview, ''), threads.preview),
     sandbox_policy = excluded.sandbox_policy,
     approval_mode = excluded.approval_mode,
@@ -848,6 +853,7 @@ ON CONFLICT(id) DO UPDATE SET
         .bind(metadata.cwd.display().to_string())
         .bind(metadata.cli_version.as_str())
         .bind(metadata.title.as_str())
+        .bind(metadata.name.as_deref())
         .bind(preview)
         .bind(metadata.sandbox_policy.as_str())
         .bind(metadata.approval_mode.as_str())
@@ -1145,6 +1151,7 @@ SELECT
     threads.cwd,
     threads.cli_version,
     threads.title,
+    threads.name,
     threads.preview,
     threads.sandbox_policy,
     threads.approval_mode,
@@ -1241,54 +1248,96 @@ pub(super) fn push_thread_filters<'a>(
         None => {}
     }
     if let Some(search_term) = search_term {
-        builder.push(" AND (instr(threads.title, ");
+        builder.push(" AND (instr(threads.name, ");
+        builder.push_bind(search_term);
+        builder.push(") > 0 OR instr(threads.title, ");
         builder.push_bind(search_term);
         builder.push(") > 0 OR instr(threads.preview, ");
         builder.push_bind(search_term);
         builder.push(") > 0)");
     }
     if let Some(anchor) = anchor {
-        let anchor_ts = datetime_to_epoch_millis(anchor.ts);
-        let column = match sort_key {
-            SortKey::CreatedAt => "threads.created_at_ms",
-            SortKey::UpdatedAt => "threads.updated_at_ms",
-            SortKey::RecencyAt => "threads.recency_at_ms",
-        };
-        let operator = match sort_direction {
-            SortDirection::Asc => ">",
-            SortDirection::Desc => "<",
-        };
-        builder.push(" AND (");
-        builder.push(column);
-        builder.push(" ");
-        builder.push(operator);
-        builder.push(" ");
-        builder.push_bind(anchor_ts);
-        if sort_key == SortKey::RecencyAt
-            && let Some(anchor_id) = anchor.id
-        {
-            builder.push(" OR (");
-            builder.push(column);
-            builder.push(" = ");
-            builder.push_bind(anchor_ts);
-            builder.push(" AND threads.id ");
-            builder.push(operator);
-            builder.push(" ");
-            builder.push_bind(anchor_id.to_string());
+        push_thread_anchor_filter(builder, anchor, sort_key, sort_direction);
+    }
+}
+
+fn push_thread_anchor_filter(
+    builder: &mut QueryBuilder<'_, Sqlite>,
+    anchor: &crate::Anchor,
+    sort_key: SortKey,
+    sort_direction: SortDirection,
+) {
+    let anchor_ts = datetime_to_epoch_millis(anchor.ts);
+    let column = match sort_key {
+        SortKey::CreatedAt => "threads.created_at_ms",
+        SortKey::UpdatedAt => "threads.updated_at_ms",
+        SortKey::RecencyAt => "threads.recency_at_ms",
+    };
+    let operator = match sort_direction {
+        SortDirection::Asc => ">",
+        SortDirection::Desc => "<",
+    };
+
+    match anchor.has_name {
+        Some(true) => {
+            builder.push(" AND ((");
+            builder.push(named_thread_sql_expr());
+            builder.push(" = 1 AND (");
+            push_thread_timestamp_comparison(builder, column, operator, anchor_ts);
+            push_thread_id_tie_breaker(builder, anchor, sort_key, column, operator, anchor_ts);
+            builder.push(") OR ");
+            builder.push(named_thread_sql_expr());
+            builder.push(" = 0)");
+        }
+        Some(false) | None => {
+            builder.push(" AND ");
+            if anchor.has_name == Some(false) {
+                builder.push(named_thread_sql_expr());
+                builder.push(" = 0 AND (");
+            } else {
+                builder.push("(");
+            }
+            push_thread_timestamp_comparison(builder, column, operator, anchor_ts);
+            push_thread_id_tie_breaker(builder, anchor, sort_key, column, operator, anchor_ts);
             builder.push(")");
         }
+    }
+}
+
+fn push_thread_id_tie_breaker(
+    builder: &mut QueryBuilder<'_, Sqlite>,
+    anchor: &crate::Anchor,
+    sort_key: SortKey,
+    column: &str,
+    operator: &str,
+    anchor_ts: i64,
+) {
+    if sort_key == SortKey::RecencyAt
+        && let Some(anchor_id) = anchor.id
+    {
+        builder.push(" OR (");
+        builder.push(column);
+        builder.push(" = ");
+        builder.push_bind(anchor_ts);
+        builder.push(" AND threads.id ");
+        builder.push(operator);
+        builder.push(" ");
+        builder.push_bind(anchor_id.to_string());
         builder.push(")");
     }
 }
 
-/// Controls whether SQLite may use the ordered column to satisfy `ORDER BY` from an index.
-///
-/// Disabling it adds a unary `+` to the ordered column. This preserves the sort semantics while
-/// preventing a timestamp-only index from winning over a more selective filtering index.
-#[derive(Clone, Copy)]
-pub(super) enum OrderByIndex {
-    Enabled,
-    Disabled,
+fn push_thread_timestamp_comparison(
+    builder: &mut QueryBuilder<'_, Sqlite>,
+    column: &str,
+    operator: &str,
+    anchor_ts: i64,
+) {
+    builder.push(column);
+    builder.push(" ");
+    builder.push(operator);
+    builder.push(" ");
+    builder.push_bind(anchor_ts);
 }
 
 pub(super) fn push_thread_order_and_limit(
@@ -1308,12 +1357,8 @@ pub(super) fn push_thread_order_and_limit(
         SortDirection::Desc => "DESC",
     };
     builder.push(" ORDER BY ");
-    match order_by_index {
-        OrderByIndex::Enabled => {}
-        OrderByIndex::Disabled => {
-            builder.push("+");
-        }
-    }
+    builder.push(named_thread_sql_expr());
+    builder.push(" DESC, ");
     builder.push(order_column);
     builder.push(" ");
     builder.push(order_direction);
@@ -1323,6 +1368,10 @@ pub(super) fn push_thread_order_and_limit(
     }
     builder.push(" LIMIT ");
     builder.push_bind(limit as i64);
+}
+
+fn named_thread_sql_expr() -> &'static str {
+    "CASE WHEN threads.name IS NOT NULL AND trim(threads.name) <> '' THEN 1 ELSE 0 END"
 }
 
 fn metadata_preview(metadata: &crate::ThreadMetadata) -> &str {
@@ -1389,177 +1438,163 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_thread_cleans_associated_state() -> Result<()> {
-        let codex_home = unique_temp_dir();
-        let runtime = StateRuntime::init(codex_home.clone(), "test-provider".to_string()).await?;
-        let thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000401")?;
-        let child_thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000402")?;
-        runtime
-            .upsert_thread(&test_thread_metadata(
-                &codex_home,
-                thread_id,
-                codex_home.clone(),
-            ))
-            .await?;
-        seed_thread_cleanup_state(&runtime, thread_id, child_thread_id).await?;
-        sqlx::query("INSERT INTO thread_dynamic_tools (thread_id, position, name, description, input_schema) VALUES (?, ?, ?, ?, ?)")
-        .bind(thread_id.to_string())
-        .bind(0_i64)
-        .bind("test_tool")
-        .bind("test dynamic tool")
-        .bind("{}")
-        .execute(runtime.pool.as_ref())
-        .await?;
-        runtime
-            .create_agent_job(
-                &AgentJobCreateParams {
-                    id: "job-1".to_string(),
-                    name: "test-job".to_string(),
-                    instruction: "Return a result".to_string(),
-                    auto_export: true,
-                    max_runtime_seconds: None,
-                    output_schema_json: None,
-                    input_headers: vec!["path".to_string()],
-                    input_csv_path: "/tmp/in.csv".to_string(),
-                    output_csv_path: "/tmp/out.csv".to_string(),
-                },
-                &[AgentJobItemCreateParams {
-                    item_id: "item-1".to_string(),
-                    row_index: 0,
-                    source_id: None,
-                    row_json: json!({"path": "file-1"}),
-                }],
+    async fn threads_name_migration_backfills_only_distinct_titles() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("sqlite pool");
+        sqlx::query(
+            r#"
+CREATE TABLE threads (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    first_user_message TEXT NOT NULL DEFAULT '',
+    preview TEXT NOT NULL DEFAULT ''
+)
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .expect("create threads table");
+        for (id, title, first_user_message, preview) in [
+            ("named", "Release planning", "first user", "first user"),
+            ("first-message", "Hello", "Hello", "Hello"),
+            ("preview", "Preview", "", "Preview"),
+            ("blank", "", "", ""),
+        ] {
+            sqlx::query(
+                "INSERT INTO threads (id, title, first_user_message, preview) VALUES (?, ?, ?, ?)",
             )
-            .await?;
-        runtime.mark_agent_job_running("job-1").await?;
-        runtime
-            .mark_agent_job_item_running_with_thread(
-                "job-1",
-                "item-1",
-                &child_thread_id.to_string(),
-            )
-            .await?;
+            .bind(id)
+            .bind(title)
+            .bind(first_user_message)
+            .bind(preview)
+            .execute(&pool)
+            .await
+            .expect("insert thread row");
+        }
 
-        let rows = runtime
-            .delete_threads_strict(&[thread_id, child_thread_id])
-            .await?;
+        sqlx::raw_sql(include_str!("../../migrations/0040_threads_name.sql"))
+            .execute(&pool)
+            .await
+            .expect("apply migration");
 
-        assert_eq!(rows, 1);
-        assert!(runtime.get_thread(thread_id).await?.is_none());
-        let dynamic_tool_count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM thread_dynamic_tools WHERE thread_id = ?")
-                .bind(thread_id.to_string())
-                .fetch_one(runtime.pool.as_ref())
-                .await?;
-        assert_eq!(dynamic_tool_count, 0);
-        assert_thread_cleanup_state(&runtime, thread_id).await?;
-        let job_item = runtime
-            .get_agent_job_item("job-1", "item-1")
-            .await?
-            .expect("job item should exist");
-        assert_eq!(job_item.status, AgentJobItemStatus::Pending);
-        assert_eq!(job_item.assigned_thread_id, None);
+        let rows: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT id, name FROM threads ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .expect("select migrated rows");
         assert_eq!(
-            job_item.last_error,
-            Some("assigned thread was deleted".to_string())
+            rows,
+            vec![
+                ("blank".to_string(), None),
+                ("first-message".to_string(), None),
+                ("named".to_string(), Some("Release planning".to_string())),
+                ("preview".to_string(), None),
+            ]
         );
-        let job = runtime
-            .get_agent_job("job-1")
-            .await?
-            .expect("job should exist");
-        assert_eq!(job.status, AgentJobStatus::Cancelled);
-
-        let missing_thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000403")?;
-        let missing_child_thread_id =
-            ThreadId::from_string("00000000-0000-0000-0000-000000000404")?;
-        seed_thread_cleanup_state(&runtime, missing_thread_id, missing_child_thread_id).await?;
-
-        assert_eq!(runtime.delete_thread(missing_thread_id).await?, 0);
-        assert_thread_cleanup_state(&runtime, missing_thread_id).await?;
-        Ok(())
     }
 
     #[tokio::test]
-    async fn delete_thread_keeps_retry_graph_on_cleanup_failure() -> Result<()> {
+    async fn threads_schema_has_nullable_name_column() {
         let codex_home = unique_temp_dir();
-        let runtime = StateRuntime::init(codex_home.clone(), "test-provider".to_string()).await?;
-        let thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000405")?;
-        let child_thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000406")?;
-        runtime
-            .upsert_thread(&test_thread_metadata(
-                &codex_home,
-                thread_id,
-                codex_home.clone(),
-            ))
-            .await?;
-        seed_thread_cleanup_state(&runtime, thread_id, child_thread_id).await?;
-
-        runtime.logs_pool.close().await;
-        runtime
-            .delete_thread(thread_id)
+        let runtime = StateRuntime::init(codex_home, "test-provider".to_string())
             .await
-            .expect_err("closed log db should fail deletion");
+            .expect("state db should initialize");
 
-        assert!(runtime.get_thread(thread_id).await?.is_some());
-        assert_eq!(
-            runtime.list_thread_spawn_descendants(thread_id).await?,
-            vec![child_thread_id]
-        );
-        Ok(())
-    }
-
-    async fn seed_thread_cleanup_state(
-        runtime: &StateRuntime,
-        thread_id: ThreadId,
-        child_thread_id: ThreadId,
-    ) -> Result<()> {
-        runtime
-            .upsert_thread_spawn_edge(
-                thread_id,
-                child_thread_id,
-                DirectionalThreadSpawnEdgeStatus::Closed,
-            )
-            .await?;
-        runtime
-            .thread_goals()
-            .replace_thread_goal(
-                thread_id,
-                "test goal",
-                crate::ThreadGoalStatus::Active,
-                /*token_budget*/ None,
-            )
-            .await?;
-        sqlx::query("INSERT INTO logs (ts, ts_nanos, level, target, feedback_log_body, thread_id) VALUES (1, 0, 'INFO', 'test', 'feedback log', ?)")
-            .bind(thread_id.to_string())
-            .execute(runtime.logs_pool.as_ref())
-            .await?;
-        Ok(())
-    }
-
-    async fn assert_thread_cleanup_state(
-        runtime: &StateRuntime,
-        thread_id: ThreadId,
-    ) -> Result<()> {
-        let spawn_edge_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM thread_spawn_edges WHERE parent_thread_id = ? OR child_thread_id = ?",
+        let is_nullable: bool = sqlx::query_scalar(
+            "SELECT [notnull] = 0 FROM pragma_table_info('threads') WHERE name = 'name'",
         )
-        .bind(thread_id.to_string())
-        .bind(thread_id.to_string())
         .fetch_one(runtime.pool.as_ref())
-        .await?;
-        assert_eq!(spawn_edge_count, 0);
+        .await
+        .expect("threads.name column should exist");
+
+        assert!(is_nullable, "threads.name should be nullable");
+    }
+
+    #[tokio::test]
+    async fn list_threads_places_named_threads_before_unnamed_with_pagination() {
+        let codex_home = unique_temp_dir();
+        let runtime = StateRuntime::init(codex_home.clone(), "test-provider".to_string())
+            .await
+            .expect("state db should initialize");
+        let newest_unnamed_id =
+            ThreadId::from_string("00000000-0000-0000-0000-000000000071").expect("valid thread id");
+        let older_named_id =
+            ThreadId::from_string("00000000-0000-0000-0000-000000000072").expect("valid thread id");
+        let oldest_unnamed_id =
+            ThreadId::from_string("00000000-0000-0000-0000-000000000073").expect("valid thread id");
+
+        for (thread_id, updated_at) in [
+            (newest_unnamed_id, 1_700_000_300),
+            (older_named_id, 1_700_000_200),
+            (oldest_unnamed_id, 1_700_000_100),
+        ] {
+            let mut metadata = test_thread_metadata(&codex_home, thread_id, codex_home.clone());
+            metadata.updated_at =
+                DateTime::<Utc>::from_timestamp(updated_at, 0).expect("valid timestamp");
+            metadata.first_user_message = Some("hello".to_string());
+            metadata.preview = metadata.first_user_message.clone();
+            runtime
+                .upsert_thread(&metadata)
+                .await
+                .expect("thread insert should succeed");
+        }
+        sqlx::query("UPDATE threads SET name = ? WHERE id = ?")
+            .bind("Explicit name")
+            .bind(older_named_id.to_string())
+            .execute(runtime.pool.as_ref())
+            .await
+            .expect("name update should succeed");
+
+        let first_page = runtime
+            .list_threads(
+                /*page_size*/ 1,
+                ThreadFilterOptions {
+                    archived_only: false,
+                    allowed_sources: &[],
+                    model_providers: None,
+                    cwd_filters: None,
+                    anchor: None,
+                    sort_key: SortKey::UpdatedAt,
+                    sort_direction: SortDirection::Desc,
+                    search_term: None,
+                },
+            )
+            .await
+            .expect("first page should succeed");
         assert_eq!(
-            runtime.thread_goals().get_thread_goal(thread_id).await?,
-            None
+            first_page
+                .items
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            vec![older_named_id]
         );
-        let logs = runtime
-            .query_logs(&LogQuery {
-                thread_ids: vec![thread_id.to_string()],
-                ..Default::default()
-            })
-            .await?;
-        assert!(logs.is_empty());
-        Ok(())
+
+        let second_page = runtime
+            .list_threads(
+                /*page_size*/ 2,
+                ThreadFilterOptions {
+                    archived_only: false,
+                    allowed_sources: &[],
+                    model_providers: None,
+                    cwd_filters: None,
+                    anchor: first_page.next_anchor.as_ref(),
+                    sort_key: SortKey::UpdatedAt,
+                    sort_direction: SortDirection::Desc,
+                    search_term: None,
+                },
+            )
+            .await
+            .expect("second page should succeed");
+        assert_eq!(
+            second_page
+                .items
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            vec![newest_unnamed_id, oldest_unnamed_id]
+        );
     }
 
     #[tokio::test]
@@ -1595,6 +1630,7 @@ mod tests {
 
         let anchor = Anchor {
             ts: older_updated_at,
+            has_name: None,
             id: None,
         };
         let model_providers = ["test-provider".to_string()];
@@ -1622,6 +1658,7 @@ mod tests {
             Some(Anchor {
                 ts: DateTime::<Utc>::from_timestamp_millis(1_700_000_200_000)
                     .expect("valid timestamp"),
+                has_name: Some(false),
                 id: None,
             })
         );
@@ -1707,6 +1744,7 @@ mod tests {
             Some(Anchor {
                 ts: DateTime::<Utc>::from_timestamp_millis(1_700_000_300_000)
                     .expect("valid timestamp"),
+                has_name: Some(false),
                 id: None,
             })
         );
@@ -1770,6 +1808,7 @@ mod tests {
         ];
         let anchor = Anchor {
             ts: DateTime::<Utc>::from_timestamp(1_700_000_000, 0).expect("valid timestamp"),
+            has_name: None,
             id: None,
         };
         for (sort_key, visible_index, cwd_index) in [
@@ -2479,6 +2518,7 @@ mod tests {
             first_page.next_anchor,
             Some(Anchor {
                 ts: recency_at,
+                has_name: Some(false),
                 id: Some(third_id),
             })
         );
@@ -2511,6 +2551,7 @@ mod tests {
             second_page.next_anchor,
             Some(Anchor {
                 ts: recency_at,
+                has_name: Some(false),
                 id: Some(second_id),
             })
         );
