@@ -7,6 +7,7 @@ use crate::turn_timing::now_unix_timestamp_ms;
 use codex_protocol::ThreadId;
 use codex_tools::ToolSpec;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 use tokio::time::timeout_at;
@@ -81,7 +82,7 @@ impl ToolHandler for Handler {
         let result = WaitAgentResult::from_timed_out(timed_out);
         let statuses = list_descendant_agent_statuses(&session, &turn, &descendant_prefix).await?;
         send_waiting_end(&session, &turn, call_id, statuses.clone()).await;
-        reap_final_descendant_agents(&session, statuses).await;
+        spawn_final_descendant_reap(session, statuses);
 
         Ok(result)
     }
@@ -235,6 +236,13 @@ async fn send_waiting_end(
             .into(),
         )
         .await;
+}
+
+fn spawn_final_descendant_reap(session: Arc<Session>, statuses: HashMap<ThreadId, AgentStatus>) {
+    // Child shutdown can block; wait_agent should return once waiting is done.
+    let _reap_task = tokio::spawn(async move {
+        reap_final_descendant_agents(&session, statuses).await;
+    });
 }
 
 async fn reap_final_descendant_agents(session: &Session, statuses: HashMap<ThreadId, AgentStatus>) {
