@@ -11,6 +11,7 @@ use codex_protocol::ThreadId;
 use codex_tools::ToolSpec;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 use tokio::time::timeout_at;
@@ -77,11 +78,11 @@ impl Handler {
         } else {
             Vec::new()
         };
-
         let statuses = descendant_agent_statuses(&session).await;
         let result =
             build_wait_agent_result(&session, &turn, outcome, changed_senders, &statuses).await;
-        emit_wait_end(&session, &turn, call_id, statuses).await;
+        emit_wait_end(&session, &turn, call_id, statuses.clone()).await;
+        spawn_final_descendant_reap(session, statuses);
 
         Ok(boxed_tool_output(result))
     }
@@ -372,6 +373,30 @@ async fn wait_for_activity(
             InputQueueActivity::Steer => WaitOutcome::Steered,
         },
         Ok(Err(_)) | Err(_) => WaitOutcome::TimedOut,
+    }
+}
+
+fn spawn_final_descendant_reap(session: Arc<Session>, statuses: HashMap<ThreadId, AgentStatus>) {
+    // Child shutdown can block; wait_agent should return once waiting is done.
+    let _reap_task = tokio::spawn(async move {
+        reap_final_descendant_agents(&session, statuses).await;
+    });
+}
+
+async fn reap_final_descendant_agents(session: &Session, statuses: HashMap<ThreadId, AgentStatus>) {
+    for (thread_id, status) in statuses {
+        if let Err(err) = session
+            .services
+            .agent_control
+            .reap_terminal_agent(thread_id, &status)
+            .await
+        {
+            tracing::warn!(
+                thread_id = %thread_id,
+                error = %err,
+                "failed to reap final descendant agent after wait_agent"
+            );
+        }
     }
 }
 
