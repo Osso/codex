@@ -385,10 +385,14 @@ fn spawn_final_descendant_reap(session: Arc<Session>, statuses: HashMap<ThreadId
 
 async fn reap_final_descendant_agents(session: &Session, statuses: HashMap<ThreadId, AgentStatus>) {
     for (thread_id, status) in statuses {
+        if !is_final(&status) {
+            continue;
+        }
+
         if let Err(err) = session
             .services
             .agent_control
-            .reap_terminal_agent(thread_id, &status)
+            .shutdown_live_agent(thread_id)
             .await
         {
             tracing::warn!(

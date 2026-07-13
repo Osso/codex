@@ -860,20 +860,7 @@ pub async fn run_main(
     {
         cli.cwd = Some(resolved_cwd);
     }
-    if let (Some(websocket_url), Some(_)) = (remote_url.as_deref(), remote_auth_token.as_ref()) {
-        validate_remote_auth_token_transport(websocket_url).map_err(std::io::Error::other)?;
-    }
-    let app_server_target = remote_url
-        .clone()
-        .map(|websocket_url| AppServerTarget::Remote {
-            websocket_url,
-            auth_token: remote_auth_token.clone(),
-        })
-        .unwrap_or(AppServerTarget::Embedded);
-    let remote_cwd_override = cli
-        .cwd
-        .clone()
-        .filter(|_| matches!(app_server_target, AppServerTarget::Remote { .. }));
+    let strict_config = cli.strict_config;
     let (sandbox_mode, approval_policy) = resolve_cli_permission_overrides(&cli);
 
     // Map the legacy --search flag to the canonical web_search mode.

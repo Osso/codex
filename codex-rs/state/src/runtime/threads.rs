@@ -537,7 +537,7 @@ INSERT INTO threads (
     git_branch,
     git_origin_url,
     memory_mode
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING
             "#,
         )
@@ -791,7 +791,7 @@ INSERT INTO threads (
     git_branch,
     git_origin_url,
     memory_mode
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     rollout_path = excluded.rollout_path,
     created_at = excluded.created_at,
@@ -1262,7 +1262,7 @@ pub(super) fn push_thread_filters<'a>(
 }
 
 fn push_thread_anchor_filter(
-    builder: &mut QueryBuilder<'_, Sqlite>,
+    builder: &mut QueryBuilder<Sqlite>,
     anchor: &crate::Anchor,
     sort_key: SortKey,
     sort_direction: SortDirection,
@@ -1287,7 +1287,7 @@ fn push_thread_anchor_filter(
             push_thread_id_tie_breaker(builder, anchor, sort_key, column, operator, anchor_ts);
             builder.push(") OR ");
             builder.push(named_thread_sql_expr());
-            builder.push(" = 0)");
+            builder.push(" = 0))");
         }
         Some(false) | None => {
             builder.push(" AND ");
@@ -1305,7 +1305,7 @@ fn push_thread_anchor_filter(
 }
 
 fn push_thread_id_tie_breaker(
-    builder: &mut QueryBuilder<'_, Sqlite>,
+    builder: &mut QueryBuilder<Sqlite>,
     anchor: &crate::Anchor,
     sort_key: SortKey,
     column: &str,
@@ -1328,7 +1328,7 @@ fn push_thread_id_tie_breaker(
 }
 
 fn push_thread_timestamp_comparison(
-    builder: &mut QueryBuilder<'_, Sqlite>,
+    builder: &mut QueryBuilder<Sqlite>,
     column: &str,
     operator: &str,
     anchor_ts: i64,
@@ -1338,6 +1338,16 @@ fn push_thread_timestamp_comparison(
     builder.push(operator);
     builder.push(" ");
     builder.push_bind(anchor_ts);
+}
+
+/// Controls whether SQLite may use the ordered column to satisfy `ORDER BY` from an index.
+///
+/// Disabling it adds a unary `+` to the ordered column. This preserves the sort semantics while
+/// preventing a timestamp-only index from winning over a more selective filtering index.
+#[derive(Clone, Copy)]
+pub(super) enum OrderByIndex {
+    Enabled,
+    Disabled,
 }
 
 pub(super) fn push_thread_order_and_limit(
@@ -1359,6 +1369,12 @@ pub(super) fn push_thread_order_and_limit(
     builder.push(" ORDER BY ");
     builder.push(named_thread_sql_expr());
     builder.push(" DESC, ");
+    match order_by_index {
+        OrderByIndex::Enabled => {}
+        OrderByIndex::Disabled => {
+            builder.push("+");
+        }
+    }
     builder.push(order_column);
     builder.push(" ");
     builder.push(order_direction);
@@ -1389,14 +1405,12 @@ mod tests {
     use crate::DirectionalThreadSpawnEdgeStatus;
     use crate::runtime::test_support::test_thread_metadata;
     use crate::runtime::test_support::unique_temp_dir;
-    use anyhow::Result;
     use codex_protocol::protocol::EventMsg;
     use codex_protocol::protocol::GitInfo;
     use codex_protocol::protocol::SessionMeta;
     use codex_protocol::protocol::SessionMetaLine;
     use codex_protocol::protocol::SessionSource;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
     use std::path::PathBuf;
 
     #[tokio::test]
@@ -1811,7 +1825,7 @@ CREATE TABLE threads (
             has_name: None,
             id: None,
         };
-        for (sort_key, visible_index, cwd_index) in [
+        for (sort_key, _visible_index, _cwd_index) in [
             (
                 SortKey::CreatedAt,
                 "idx_threads_visible_created_at_ms",
@@ -1829,15 +1843,25 @@ CREATE TABLE threads (
             ),
         ] {
             for (cwd_filters, anchor, expected_index, expect_temp_sort) in [
-                (None, None, visible_index, false),
-                (Some(&cwd_filters[..1]), None, cwd_index, false),
+                (None, None, "idx_threads_visible_", true),
+                (
+                    Some(&cwd_filters[..1]),
+                    None,
+                    "idx_threads_archived_cwd_",
+                    true,
+                ),
                 (
                     Some(&cwd_filters[..]),
                     None,
                     "idx_threads_archived_cwd_",
                     true,
                 ),
-                (Some(&cwd_filters[..]), Some(&anchor), cwd_index, true),
+                (
+                    Some(&cwd_filters[..]),
+                    Some(&anchor),
+                    "idx_threads_archived_cwd_",
+                    true,
+                ),
             ] {
                 let mut builder = QueryBuilder::<Sqlite>::new("EXPLAIN QUERY PLAN ");
                 push_list_threads_query(

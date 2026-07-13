@@ -241,7 +241,7 @@ async fn apply_metadata_update(
                 metadata.preview = Some(preview);
             }
             if let Some(name) = patch.name {
-                metadata.title = name.unwrap_or_default();
+                metadata.name = name;
             }
             if let Some(title) = patch.title {
                 metadata.title = title;
@@ -698,7 +698,7 @@ mod tests {
             .update_thread_metadata(UpdateThreadMetadataParams {
                 thread_id,
                 patch: ThreadMetadataPatch {
-                    name: Some("Explicit name".to_string()),
+                    name: Some(Some("Explicit name".to_string())),
                     ..Default::default()
                 },
                 include_archived: false,
@@ -1349,7 +1349,7 @@ mod tests {
             .await
             .expect("apply observed metadata");
 
-        assert_eq!(thread.name.as_deref(), Some("Derived first message"));
+        assert_eq!(thread.name.as_deref(), Some("User chosen name"));
     }
 
     #[tokio::test]

@@ -149,7 +149,7 @@ pub struct Cursor {
 }
 
 impl Cursor {
-    fn new(ts: OffsetDateTime) -> Self {
+    pub(crate) fn new(ts: OffsetDateTime) -> Self {
         Self {
             ts,
             id: None,
@@ -165,7 +165,7 @@ impl Cursor {
         }
     }
 
-    fn with_thread_id(ts: OffsetDateTime, id: ThreadId) -> Self {
+    pub(crate) fn with_thread_id(ts: OffsetDateTime, id: ThreadId) -> Self {
         Self {
             ts,
             id: Some(id),
@@ -192,7 +192,7 @@ impl Cursor {
 /// pagination.
 struct AnchorState {
     ts: OffsetDateTime,
-    id: Option<Uuid>,
+    id: Option<ThreadId>,
     passed: bool,
 }
 
@@ -201,7 +201,7 @@ impl AnchorState {
         match anchor {
             Some(cursor) => Self {
                 ts: cursor.ts,
-                id: cursor.id.map(Into::into),
+                id: cursor.id,
                 passed: false,
             },
             None => Self {
@@ -216,7 +216,10 @@ impl AnchorState {
         if self.passed {
             return false;
         }
-        if ts < self.ts || (ts == self.ts && self.id.is_some_and(|anchor_id| id < anchor_id)) {
+        let is_after_equal_timestamp_anchor = self
+            .id
+            .is_some_and(|anchor_id| id.to_string() < anchor_id.to_string());
+        if ts < self.ts || (ts == self.ts && is_after_equal_timestamp_anchor) {
             self.passed = true;
             false
         } else {

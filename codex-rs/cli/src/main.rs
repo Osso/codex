@@ -1847,15 +1847,8 @@ fn maybe_print_under_development_feature_warning(codex_home: &std::path::Path, f
     );
 }
 
-fn resolve_interactive_approval_policy(
-    shared: &SharedCliOptions,
-    interactive: &TuiCli,
-) -> Option<AskForApproval> {
-    if shared.dangerously_bypass_approvals_and_sandbox {
-        Some(AskForApproval::AutoApprove)
-    } else {
-        interactive.approval_policy.map(Into::into)
-    }
+fn resolve_interactive_approval_policy(interactive: &TuiCli) -> Option<AskForApproval> {
+    interactive.approval_policy.map(Into::into)
 }
 
 fn resolve_interactive_sandbox_mode(
@@ -1875,7 +1868,7 @@ async fn run_debug_prompt_input_command(
     arg0_paths: Arg0DispatchPaths,
 ) -> anyhow::Result<()> {
     let loader_overrides = loader_overrides_for_profile(interactive.config_profile_v2.as_ref())?;
-    let approval_policy = resolve_interactive_approval_policy(&interactive.shared, &interactive);
+    let approval_policy = resolve_interactive_approval_policy(&interactive);
     let shared = interactive.shared.into_inner();
     let mut cli_kv_overrides = root_config_overrides
         .parse_overrides()
@@ -3107,18 +3100,19 @@ mod tests {
             cli.interactive.approval_policy,
             Some(codex_utils_cli::ApprovalModeCliArg::OnRequest)
         );
+        assert_eq!(
+            resolve_interactive_approval_policy(&cli.interactive),
+            Some(AskForApproval::OnRequest)
+        );
     }
 
     #[test]
-    fn dangerous_bypass_maps_to_auto_approve_and_danger_full_access() {
+    fn dangerous_bypass_preserves_approval_and_sets_full_access() {
         let cli =
             MultitoolCli::try_parse_from(["codex", "--dangerously-bypass-approvals-and-sandbox"])
                 .expect("parse should succeed");
 
-        assert_eq!(
-            resolve_interactive_approval_policy(&cli.interactive.shared, &cli.interactive),
-            Some(AskForApproval::AutoApprove)
-        );
+        assert_eq!(resolve_interactive_approval_policy(&cli.interactive), None);
         assert_eq!(
             resolve_interactive_sandbox_mode(&cli.interactive.shared),
             Some(codex_protocol::config_types::SandboxMode::DangerFullAccess)
